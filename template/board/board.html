@@ -1,0 +1,1897 @@
+<!DOCTYPE html>
+<!-- To-do board page. #game-framework
+  Copied from signal_16's board v4.6 (2026-12-13) into the jue-go kit. One published artifact page with a database.
+  Publish it as the project's board; the owner answers cards on it, from a phone.
+
+  Bottom tabs: You (Do now, Blocking Claude, Sent to Claude), Queue, Moving, Shipped, + Add. A parts row sits above
+  the tabs, a count band at the top. Every card has a comment box, Accept, Needs more work, Hold, Delete (with Undo)
+  and a High / Med / Low switch. Finished cards move to the archive by themselves.
+
+  Database collections: items (one doc per card), meta/project (settings, below), meta/queue (the packed bundle
+  queue, written by this page), archive, log.
+
+  meta/project fields the owner sets (all optional):
+    areas       ["ui","gameplay",...]  The fixed area list a card is mapped to. Default: ui, gameplay, content,
+                                       tooling, release. A card whose `area` is not on it counts as unmapped.
+    themes      ["Menus", ...] or [{name,area,sim}]  The Theme choices in Add a task. An object names the area (and
+                                       whether it changes the simulation) a High unmapped card is packed under until
+                                       mapped. Default: one theme per area, named like it.
+    queueN      1 to 8                 How many bundles a board session starts at once. Default 3. The N control writes it.
+    leadCost    number                 Cost of one lead in dollars. When set, the N control shows "~$<cost x N>".
+                                       When unset, no cost is shown.
+    boardSessionAt, highestId, archiveOff, labels, groups   as written by the board session and the page.
+  Card fields the queue reads: area, sim (boolean: the card changes the simulation core; sim and non-sim cards
+  never share a bundle; set it false if the project has no such split), size (s, m, l), priority, addedBy, blockedBy,
+  blockedBySam, kind, created, claimedBy, mergeQueue, theme. Rules: docs/process/triage.md.
+
+  packQueue (between the BEGIN and END markers) is plain ES5 and is also run by tools/boardQueue.mjs. -->
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{PROJECT_NAME}} to-do board</title>
+<meta name="claude:search" content="A project to-do board, shown as five bottom tabs: You (Do now, Blocking Claude, Sent to Claude), Queue (bundles of cards to start next), Moving (being built or merged), Shipped, and Add. A count band at the top, one list under it. Each opened card has a comment box, Accept, Needs more work, Hold and Delete buttons, and a High, Med, Low priority switch.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+
+
+:root{
+  --paper:#E9EEEA; --sheet:#F7F9F7; --ink:#1C2629; --muted:#5B6A6E; --rule:#C9D3CE;
+  --teal:#1E6B66; --teal-soft:#D3E6E2; --late:#A8261C; --late-soft:#F5DAD6; --wait:#8A5E00; --wait-soft:#F3E6C4;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --paper:#141A1C; --sheet:#1C2427; --ink:#E4ECE9; --muted:#95A5A3; --rule:#33403F;
+  --teal:#6CC3BA; --teal-soft:#1D3533; --late:#F08A7E; --late-soft:#3A1F1C; --wait:#E0B55A; --wait-soft:#352B14; color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --paper:#141A1C; --sheet:#1C2427; --ink:#E4ECE9; --muted:#95A5A3; --rule:#33403F;
+  --teal:#6CC3BA; --teal-soft:#1D3533; --late:#F08A7E; --late-soft:#3A1F1C; --wait:#E0B55A; --wait-soft:#352B14; color-scheme:dark;}
+*,*::before,*::after{box-sizing:inherit}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.5 "Atkinson Hyperlegible",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:680px;margin:0 auto;padding:20px 16px 48px}
+header h1{font-size:1.35rem;line-height:1.2;margin:0 0 4px}
+.goal{color:var(--muted);margin:0;font-size:.95rem}
+.meta{color:var(--muted);font-size:.85rem;margin-top:6px}
+section{margin-top:26px}
+h2{font-size:1.05rem;margin:0 0 6px;display:flex;justify-content:space-between;align-items:baseline}
+h2 span{color:var(--muted);font-weight:400;font-size:.85rem}
+h3{font-size:.9rem;color:var(--muted);margin:14px 0 2px;font-weight:700}
+ul{list-style:none;margin:0;padding:0}
+li.item{border-left:3px solid var(--rule);padding:10px 0 10px 12px;margin:2px 0}
+li.item.is-late{border-left-color:var(--late)}
+li.item.is-chase{border-left-color:var(--wait)}
+.row{display:flex;gap:12px;align-items:flex-start}
+.body{flex:1;min-width:0}
+.title{background:none;border:0;padding:0;color:inherit;font:inherit;text-align:left;cursor:pointer;width:100%}
+.title .id{color:var(--muted);font-size:.85rem;margin-right:6px}
+.sub{color:var(--muted);font-size:.85rem;margin-top:2px}
+.sub .late{color:var(--late);font-weight:700}
+.sub .chase{color:var(--wait);font-weight:700}
+.done .title{text-decoration:line-through;color:var(--muted)}
+.editor{margin-top:10px;padding:12px;background:var(--sheet);border-radius:10px;display:grid;gap:10px}
+label{font-size:.85rem;color:var(--muted);display:grid;gap:3px}
+input[type=text],input[type=date],select,textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--paper);border:1px solid var(--rule);border-radius:8px;padding:8px 10px;width:100%}
+textarea{min-height:70px;resize:vertical}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button.act{font:inherit;font-weight:700;border:0;border-radius:8px;padding:10px 14px;background:var(--teal);color:var(--sheet);cursor:pointer}
+button.ghost{background:transparent;color:var(--teal);border:1px solid var(--teal)}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+details summary{cursor:pointer;font-weight:700;padding:6px 0}
+.add{margin-top:18px;padding:14px;background:var(--sheet);border-radius:12px;display:grid;gap:10px}
+.log li{font-size:.9rem;padding:4px 0;border-bottom:1px solid var(--rule)}
+.log time{color:var(--muted);margin-right:8px}
+.notice{padding:14px;border-radius:10px;background:var(--sheet);margin-top:20px}
+.empty{color:var(--muted);font-size:.9rem;padding:6px 0}
+.links{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px;font-size:.9rem}
+.links a{color:var(--teal);font-weight:700;text-underline-offset:3px}
+.badge{display:inline-block;font-size:.75rem;font-weight:700;padding:1px 8px;border-radius:999px;background:var(--teal-soft);color:var(--teal);margin-left:6px;vertical-align:1px}
+.howto{margin:0;padding-left:20px;font-size:.92rem}
+.howto li{margin:3px 0}
+.draft{white-space:pre-wrap;font-size:.9rem;background:var(--paper);border:1px solid var(--rule);border-radius:8px;padding:10px;max-height:320px;overflow:auto}
+.lbl{font-size:.85rem;color:var(--muted);font-weight:700}
+li.item.is-running{border-left-color:var(--teal)}
+li.item.is-answered{border-left:5px solid var(--teal);background:var(--teal-soft);border-radius:0 10px 10px 0;padding-right:10px}
+.tick{color:var(--teal);font-weight:800;margin-right:6px}
+.badge.mine{background:var(--teal);color:var(--sheet)}
+.said{font-size:.95rem;margin-top:4px;white-space:pre-wrap}
+.said b{color:var(--teal)}
+.live{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--teal);margin-right:6px;vertical-align:1px;animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+.status{font-size:.92rem;margin-top:3px}
+.summary{font-size:.95rem;margin-top:3px;white-space:pre-wrap}
+.summary a{color:var(--teal);font-weight:700;overflow-wrap:anywhere}
+details.more{border-top:1px solid var(--rule);padding-top:4px}
+details.more > summary{font-size:.85rem;color:var(--muted)}
+.stale{color:var(--wait);font-weight:700}
+.ask{font-size:.95rem;white-space:pre-wrap;margin:0}
+footer{margin-top:36px;color:var(--muted);font-size:.8rem}
+@media (max-width:420px){.two{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* v3: group palette. Each key has a light and a dark value; unknown keys fall back to neutral grey. */
+:root{
+  --g-blue:#2A5DB0; --g-green:#2E7D32; --g-amber:#9A6700; --g-purple:#6B3FA0;
+  --g-magenta:#A2306E; --g-cyan:#00708A; --g-orange:#B24A0A; --g-olive:#5E6B12; --g-none:#8A9799;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --g-blue:#7FA8F0; --g-green:#7CC47F; --g-amber:#E2B341; --g-purple:#B79CE8;
+  --g-magenta:#E58AB8; --g-cyan:#5CC5DB; --g-orange:#F0965A; --g-olive:#B8C653; --g-none:#6E7D7C;}}
+:root[data-theme="dark"]{
+  --g-blue:#7FA8F0; --g-green:#7CC47F; --g-amber:#E2B341; --g-purple:#B79CE8;
+  --g-magenta:#E58AB8; --g-cyan:#5CC5DB; --g-orange:#F0965A; --g-olive:#B8C653; --g-none:#6E7D7C;}
+li.item{border-left:4px solid var(--gc,var(--g-none));padding-right:4px}
+li.item.is-answered{border-left:5px solid var(--gc,var(--teal))}
+li.item.is-late .title .id{color:var(--late)}
+.patchline{color:var(--muted);font-size:.85rem;margin-top:2px}
+.ptag{display:inline-block;font-size:.72rem;font-weight:700;padding:0 7px;border-radius:999px;border:1.5px solid var(--pc,var(--g-none));color:var(--pc,var(--muted));white-space:nowrap}
+.ptag-new{--pc:var(--g-green)}.ptag-changed{--pc:var(--g-blue)}.ptag-balance{--pc:var(--g-amber)}.ptag-fixed{--pc:var(--g-orange)}.ptag-removed{--pc:var(--late)}.ptag-process{--pc:var(--g-cyan)}.ptag-decided{--pc:var(--g-purple)}
+.howto.dots{list-style:disc}
+.pnotes .pdate{font-weight:700;font-size:.85rem;margin:8px 0 2px}
+.pnotes.front{margin-top:6px;padding:6px 10px 2px;border-radius:8px;background:var(--paper)}.pnotes.front .pdate{margin-top:0}
+.pnotes ul{margin:2px 0 6px;padding-left:20px}.pnotes li{margin:2px 0;font-size:.92rem;overflow-wrap:anywhere}
+.gchip{display:inline-block;font-size:.72rem;font-weight:700;padding:0 7px;border-radius:999px;border:1.5px solid var(--gc,var(--g-none));color:var(--gc,var(--muted));margin-left:6px;vertical-align:1px;white-space:nowrap}
+.badge.red{background:var(--late-soft);color:var(--late)}
+.badge.amber{background:var(--wait-soft);color:var(--wait)}.badge.working{color:#2b7a3a;border-color:#2b7a3a}
+.badge.block{background:var(--paper);color:var(--muted);border:1px solid var(--rule)}
+.badge.unblocks{background:var(--teal-soft);color:var(--teal)}
+/* v3.9: Blocked by you. Solid red so it reads first on a phone. */
+.badge.you{background:var(--late);color:var(--sheet)}
+li.item.is-you{border-left-color:var(--late)}
+.youbox{display:flex;align-items:center;gap:8px;font-size:.9rem;color:var(--ink)}
+.youbox input{width:22px;height:22px;accent-color:var(--late)}
+/* v3.10: Priority (the critical path). Amber, so it reads second after the red Blocked by you. */
+.badge.pri{background:var(--wait);color:var(--sheet)}
+li.item.is-pri{border-left-color:var(--wait)}
+li.item.is-you.is-pri{border-left-color:var(--late)}
+.pribox input{accent-color:var(--wait)}
+/* v3.12: Low priority reads quiet; who added a card sits in the sub line. */
+.badge.low{background:var(--paper);color:var(--muted);border:1px solid var(--rule)}
+.sub .bysam{color:var(--teal);font-weight:700}
+.rec{font-size:.92rem;margin-top:4px}
+.rec b{color:var(--teal)}
+.cardbtns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.quick{display:block;margin-top:8px}
+.quick textarea{width:100%;min-height:2.6em;box-sizing:border-box;font:inherit}
+.cardbtns button{padding:8px 12px;font-size:.9rem}
+.sec-note{color:var(--muted);font-size:.85rem;margin:-2px 0 6px}
+details.lane > summary{font-size:1.05rem}
+button.act.danger{background:transparent;color:var(--late);border:1px solid var(--late)}
+.said.steer b{color:var(--wait)}
+.steerbox{display:block;margin-top:8px;font-size:.9rem;color:var(--muted)}
+.steerbox textarea{display:block;width:100%;box-sizing:border-box;margin-top:4px;font:inherit;padding:8px;border:1px solid var(--rule);border-radius:8px;background:var(--sheet);color:var(--ink)}
+/* v3.6: Claude's steer question, and the owner's running notes on a card. */
+.steerask{margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--wait-soft)}
+.steerask .said{margin-top:0}
+.steerask .said+.said{margin-top:4px}
+.notelist{margin-top:8px;padding-left:10px;border-left:2px solid var(--rule)}
+.said.note{margin-top:2px;font-size:.92rem}
+.said.note b{color:var(--muted);font-weight:700}
+.said.note.new b{color:var(--teal)}
+button.small{padding:6px 10px;font-size:.85rem}
+/* v4.0: one control block on every card. */
+.ctl{margin-top:10px}
+.ctl textarea{display:block;box-sizing:border-box;width:100%;min-height:2.8em;font:inherit;font-size:16px}
+.cpost{display:flex;justify-content:flex-end;margin-top:6px}
+.ctl button.act{min-height:40px}
+.ctl .cardbtns{margin-top:8px}
+.ctl .cardbtns button{padding:8px 12px;font-size:.9rem}
+.ctl button.act.ghost.del{color:var(--late);border-color:var(--late)}
+/* v4.2: one-tap priority switch in each card's button row. */
+.prio{display:inline-flex;align-items:center;gap:0;border:1.5px solid var(--rule);border-radius:8px;overflow:hidden;margin-right:4px}
+.prio .plbl{font-size:.8rem;font-weight:700;color:var(--muted);padding:0 8px}
+.ctl .cardbtns .prio button{font:inherit;font-size:.85rem;font-weight:700;min-height:40px;min-width:48px;padding:6px 10px;border:0;border-left:1px solid var(--rule);background:var(--sheet);color:var(--muted);cursor:pointer;border-radius:0}
+.prio button[aria-pressed="true"].p-high{background:var(--wait);color:var(--sheet)}
+.prio button[aria-pressed="true"].p-medium{background:var(--teal-soft);color:var(--teal)}
+.prio button[aria-pressed="true"].p-low{background:var(--paper);color:var(--ink)}
+.prio button:focus-visible{outline:2px solid var(--teal);outline-offset:-2px}
+/* v4.3: each card is its own box, so it is clear where one ends and the next begins. */
+li.item{background:var(--sheet);border-top:1px solid var(--rule);border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);border-left-width:5px;border-radius:10px;padding:12px 12px 12px 14px;margin:0 0 12px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+li.item.is-answered{background:var(--teal-soft)}
+li.item.done{background:transparent;box-shadow:none}
+.action{margin-top:4px;font-size:.98rem;line-height:1.4}
+.action b{color:var(--teal)}
+p.ask.action{font-weight:700}
+li.item.flash{box-shadow:0 0 0 3px var(--wait-soft);transition:box-shadow .6s}
+.resp{margin-top:3px;font-size:.88rem;color:var(--ink);overflow-wrap:anywhere}
+.resp.pend{color:var(--teal);font-weight:700}
+.resp button{font:inherit;font-weight:700;color:var(--teal);background:none;border:0;padding:8px 4px;min-height:40px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+/* v4.4: the archive status line, and archived cards (read-only). */
+.archstat{color:var(--muted);font-size:.85rem;margin-top:6px}
+.archnote{color:var(--muted);font-size:.85rem;margin:8px 0 4px}
+.archlist{margin-top:6px}
+li.item.arch{border-left-color:var(--g-none)}
+.archbody{margin:6px 0 10px;overflow-wrap:anywhere}
+.archbody .said{white-space:pre-wrap}
+/* v4.5: the overview (a teal band of phase counts), phase pills, the bundle queue and the sticky bottom tabs. */
+.ov{margin:18px 0 4px}
+.band{background:var(--teal);color:var(--sheet);border-radius:16px;padding:16px;display:grid;gap:12px}
+.band .bt{font-size:.85rem;opacity:.92}
+.bar{display:flex;height:18px;border-radius:999px;overflow:hidden;gap:2px;background:rgba(0,0,0,.28)}
+.bar span{display:block;min-width:6px}
+.nums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.nums b{display:block;font-size:1.65rem;line-height:1.05}
+.nums span{font-size:.8rem;display:flex;align-items:center;gap:5px}
+.nums i{display:inline-block;width:9px;height:9px;border-radius:50%;flex:none}
+.c-you{background:var(--late-soft)}.c-queue{background:var(--wait-soft)}.c-moving{background:var(--teal-soft)}.c-shipped{background:var(--sheet)}
+.nctl{display:flex;align-items:center;gap:10px;background:var(--sheet);border:1px solid var(--rule);border-radius:12px;padding:8px 10px;margin-bottom:10px;flex-wrap:wrap}
+.nctl b{font-size:.92rem}
+.nctl button{font:inherit;font-size:1.3rem;width:44px;height:44px;border-radius:999px;border:1px solid var(--rule);background:var(--paper);color:var(--ink);cursor:pointer}
+.nctl button:disabled{opacity:.4;cursor:default}
+.nctl .nval{font-size:1.3rem;font-weight:700;min-width:22px;text-align:center}
+.nctl small{color:var(--muted);flex:1;text-align:right;min-width:9em}
+.bun{background:var(--sheet);border:2px solid var(--rule);border-radius:12px;margin:0 0 8px;overflow:hidden}
+.bun.go{border-color:var(--teal)}
+.bhead{display:grid;gap:5px;width:100%;border:0;background:transparent;color:inherit;font:inherit;text-align:left;padding:10px 12px;cursor:pointer;min-height:44px}
+.bhead .l1{display:flex;gap:8px;align-items:baseline}
+.bhead .place{color:var(--muted);font-size:.85rem;min-width:18px}
+.bhead .theme{font-weight:700;flex:1}
+.bhead .cnt{color:var(--muted);font-size:.8rem}
+.bhead .strip{display:flex;gap:4px;padding-left:26px}
+.bhead .strip i{display:block;width:22px;height:8px;border-radius:999px;background:var(--teal)}
+.bhead .strip i.hi{background:var(--wait)}.bhead .strip i.lo{background:var(--g-none)}
+.bhead .l3{display:flex;gap:8px;flex-wrap:wrap;padding-left:26px;font-size:.8rem;color:var(--muted)}
+.bhead .l3 .st{font-weight:700;color:var(--ink)}.bhead .l3 .st.go{color:var(--teal)}
+.bhead .l3 .unl{color:var(--wait);font-weight:700}
+.bcards{border-top:1px solid var(--rule);padding:6px 8px 8px 12px;display:grid;gap:2px}
+.qc{display:flex;gap:8px;align-items:center;width:100%;min-height:44px;border:0;background:transparent;color:inherit;font:inherit;font-size:.95rem;text-align:left;padding:4px;cursor:pointer;border-radius:8px}
+.qc .id{color:var(--muted);font-size:.8rem;flex:none}
+.qc .ct{flex:1;min-width:0;overflow-wrap:anywhere}
+.qclist{display:grid;gap:2px;background:var(--sheet);border:1px solid var(--rule);border-radius:12px;padding:6px 8px}
+.ovnote{color:var(--muted);font-size:.85rem;margin:6px 0}
+/* v4.6: tabs only. One list under the band; the parts row and the tabs are pinned to the bottom. */
+[hidden]{display:none!important}
+:root{padding-bottom:0}
+main{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh;padding-bottom:0}
+.content{flex:1 1 auto;padding:4px 0 16px}
+.dock{position:sticky;bottom:0;z-index:5;display:grid;gap:6px;margin:0 -16px;padding:8px 16px calc(8px + env(safe-area-inset-bottom,0px));background:var(--paper)}
+.parts{display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:6px;padding:2px}
+.parts button{min-width:0;font:inherit;font-size:.8rem;line-height:1.15;font-weight:700;min-height:44px;padding:4px 6px;border-radius:14px;border:1.5px solid var(--teal);background:transparent;color:var(--teal);cursor:pointer;white-space:normal;text-align:center}
+.parts button[aria-pressed="true"]{background:var(--teal);color:var(--sheet)}
+.tabbar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;background:var(--sheet);border:1px solid var(--rule);border-radius:14px;padding:6px;box-shadow:0 -2px 8px rgba(0,0,0,.12)}
+.tabbar button{position:relative;font:inherit;font-size:.9rem;font-weight:700;min-height:52px;padding:0 2px;border:0;border-radius:10px;background:transparent;color:var(--ink);cursor:pointer}
+.tabbar button[aria-pressed="true"]{background:var(--teal);color:var(--sheet)}
+.tabbar .dot{position:absolute;top:8px;right:8px;width:8px;height:8px;border-radius:50%;background:var(--late)}
+.qc .tag{font-size:.75rem;color:var(--muted);flex:none}
+.foot{display:grid;border-top:1px solid var(--rule);margin-top:14px;padding-top:6px}
+.foot button{font:inherit;font-weight:700;text-align:left;min-height:44px;padding:0;border:0;background:none;color:var(--teal);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.footpanel{margin:4px 0 8px}
+.add input[type=text],.add select{min-height:44px}
+.addok{margin:0;color:var(--teal);font-weight:700;font-size:.95rem}
+.addnote{margin:0;color:var(--muted);font-size:.85rem}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="title">Loading your list…</h1>
+    <p class="goal" id="goal"></p>
+    <div class="meta" id="meta"></div>
+    <div class="archstat" id="archStatus" role="status" hidden></div>
+  </header>
+  <section class="ov" id="overview" aria-label="Overview" hidden></section>
+  <div id="notice"></div>
+  <div class="content" id="content"></div>
+  <form class="add" id="addForm" hidden onsubmit="document.getElementById('addBtn').click();return false">
+    <strong>Add a task</strong>
+    <input type="text" id="addTitle" placeholder="Start with a verb, e.g. Email the council" aria-label="New task">
+    <label>Description<textarea id="addDesc" rows="3" placeholder="Optional: what it is, why it matters, any detail Claude needs"></textarea></label>
+    <label>Priority<select id="addPriority"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select></label>
+    <label>Theme<select id="addTheme"><option value="">No theme</option></select></label>
+    <div class="btns"><button class="act" id="addBtn" type="button">Add to the queue</button></div>
+    <p class="addok" id="addDone" role="status"></p>
+    <p class="addnote">It joins the queue. The next board session maps it to an area and packs it into a bundle.</p>
+  </form>
+  <footer id="aboutText" hidden>Every card, in every lane, has the same controls: a comment box that is always shown with a Post button, and four buttons. Accept is your sign-off (it is the only one). Needs more work sends the card back; the text in the box is the reason. Hold parks the card (on a held card the button reads Revive and moves it to the Queue). Delete moves the card to Done marked "Deleted by you"; nothing is lost, and Undo brings it back. Text in the box when you press one of the four buttons goes with that press. Post on its own saves a comment as steer for Claude (and answers Claude's question when it has asked one); it never moves the card. You never close a card: Claude closes it once it has acted on your response. A card you have answered sits in You, under Sent to Claude, with an Undo link until the next board session picks it up. Permanent delete is inside Edit card. Open a card for what it is, what you need to do (or nothing), what to look for, what happens when you accept, and its patch notes marked New, Changed, Rebalanced, Fixed, Removed, Decided or Process, and Planned, On dev or Released. Moving is what a session is building or merging. Queue is what the next board session you run will start, in order; On hold is what it will not touch until you press Revive. A red "Blocked by you" badge marks a card waiting on your decision or your hands. Every card has a priority: High (amber badge), Medium (no badge) or Low (grey badge). Change it with one tap on the High / Med / Low switch beside a card's buttons (the lit one is the current level); the card re-sorts in its lane. You can also set it in a card's editor or when you add a task. Each card shows the day it was added. Where a card needs you, a bold "You:" line says what to do and where, and the open card lists the steps under it, with every link a full address you can tap. Changes save automatically. Your responses and new cards wait here; the next session you start with "Check the board" applies them, starts the work and writes the records. The overview at the top counts every card once: You (cards waiting on you: Do now, Blocking Claude, Sent to Claude), Queue (not yet started: unmapped, queued, waiting on another card, on hold), Moving (being built or merged) and Shipped (live in the last 7 days). The five tabs at the bottom are the only way round the board; the row of parts just above them picks a part of the tab. Tap a row in Queue, Moving or Shipped to open the full card. + Add makes a new card in the Queue. Queued is the bundle queue: the page packs the Queue cards that have an area and a size into bundles of up to 5 from one area (a large card alone), ranks them by priority, and marks the first N whose area has no lead running as Starts next; N is the number of leads the next board session starts. A High card with no area is packed by its Theme and marked Provisional. The page saves the queue for the board session to read.</footer>
+  <div class="dock" id="dock" hidden>
+    <div class="parts" id="partsRow" role="group" hidden></div>
+    <nav class="tabbar" id="tabbar" aria-label="Board"></nav>
+  </div>
+</main>
+<script>
+(function(){
+  // v4.4: itemsFresh and metaFresh say a snapshot confirmed by the store (not a cached copy) has arrived; arch is the archive run
+  // (running, moved, total, stopped, ended); listed is the archive list under Show archived; archCache/archAsked answer "is this id archived?".
+  var S={meta:null,items:[],log:[],open:null,db:null,canWrite:true,drafts:{},itemsFresh:false,metaFresh:false,archStarted:false,rt:0,
+    arch:{running:false,moved:0,total:0,stopped:"",ended:false},archCache:{},archAsked:{},
+    listed:[],listRaw:{},listCursor:null,listOn:false,listBusy:false,listDone:false,listMsg:"",openArch:null};
+  // v4.5: ov is the overview (tab, pill, open bundle); q is the saved queue (timer, loaded, last known sig); itemsLoaded says the first items snapshot arrived.
+  S.ov={tab:"",pill:"",bundle:null,foot:""};S.q={timer:0,loaded:false,sig:""};S.itemsLoaded=false;
+  // Three open lanes plus Done. Nothing idles: an open item is blocked on the user (needs-you),
+  // parked by the user (hold), or being worked by Claude (doing, possibly waiting on a blockedBy item).
+  var BASE=[["needs-you","Needs you"],["withclaude","With Claude (the next board session picks these up)"],["doing","In progress"],["later","Queue"],["hold","On hold"],["done","Done"]],SECTIONS=BASE;
+  // Boards written before v3 used now/running/waiting/later. Read them into the new lanes.
+  var OLD={now:"needs-you",running:"doing",waiting:"doing"};
+  var PALETTE=["blue","green","amber","purple","magenta","cyan","orange","olive"];
+  var DAY=86400000;
+  // v3.8: a session that writes the legacy "now" on a card it is running means
+  // "running now", not "needs the owner". A claimed card reads as In progress so it never looks like a question.
+  function lane(i){var s=i.section||"";if(s==="now"&&sessionOf(i))return"doing";if(OLD[s])return OLD[s];for(var k=0;k<BASE.length;k++)if(BASE[k][0]===s)return s;return"doing"}
+  function pendingAnswer(i){var l=lane(i);return !!i.answer&&l!=="done"&&l!=="hold"}
+  // v4.0: a response is {verb,text,at,prev}. It is pending until a board session records it:
+// the owner can Undo it, and an Accept or Needs more work sits in the With Claude lane meanwhile.
+function respOf(i){var r=i&&i.response;return r&&typeof r==="object"&&r.verb&&+r.at?r:null}
+function recorded(i,r){return !!i.recorded&&+i.recordedAt>=+r.at}
+function respPending(i){var r=respOf(i);return !!r&&+r.at>+(S.meta&&S.meta.boardSessionAt||0)&&!recorded(i,r)}
+function withClaude(i){var l=lane(i);if(l==="done"||l==="hold")return false;var r=respOf(i);if(r&&(r.verb==="accept"||r.verb==="rework")&&respPending(i))return true;return pendingAnswer(i)}
+function closedByYou(i){return i.section==="done"&&(!!i.answer||i.closedBy==="page")}
+  // v3.6: notes and steer replies are input Claude has not read yet until a session stamps
+  // notesSeen (how many notes it has read) or steerSeenAt (when it read the reply).
+  function notesOf(i){return Array.isArray(i.samNotes)?i.samNotes:[]}
+  function newNotes(i){return Math.max(0,notesOf(i).length-(+i.notesSeen||0))}
+  function unseenSteer(i){return !!i.steerReply&&!((+i.steerSeenAt||0)>=(+i.steerReplyAt||0))}
+  function steerWaiting(i){return !!i.steerAsk&&!i.steerReply&&lane(i)!=="done"}
+  var VERBS={accept:"\u2713 Accepted",rework:"\u21bb Needs more work",hold:"\u23f8 Held",revive:"\u25b6 Revived","delete":"\ud83d\uddd1 Deleted"};
+  function applyLabels(){var L=(S.meta&&S.meta.labels)||{};SECTIONS=BASE.map(function(s){return[s[0],L[s[0]]||s[1]]})}
+  function labelOf(id){var hit=SECTIONS.filter(function(s){return s[0]===id})[0];return hit?hit[1]:id}
+  function ago(ms){if(!ms)return"";var m=Math.round((Date.now()-ms)/60000);if(m<1)return"just now";if(m<60)return m+" min ago";var h=Math.round(m/60);if(h<48)return h+" h ago";return Math.round(h/24)+" days ago"}
+  function $(id){return document.getElementById(id)}
+  function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+  function today(){var d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+  function fmt(s){if(!s)return"";var p=String(s).split("-");if(p.length!==3)return s;var d=new Date(+p[0],+p[1]-1,+p[2]);return d.toLocaleDateString("en-GB",{day:"numeric",month:"short"})}
+  function fmtMs(ms){if(!ms)return"";var d=new Date(+ms);return d.toLocaleDateString("en-GB",{day:"numeric",month:"short"})+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")}
+  // v4.3 : due dates are retired, so nothing is ever overdue. An old due value stays in the data, unread.
+  function isLate(it){return false}
+  function isChase(it){return lane(it)!=="done"&&it.chaseAgain&&it.chaseAgain<=today()}
+  function revisitDue(it){return lane(it)==="hold"&&it.revisitOn&&it.revisitOn<=today()}
+  function hbMs(it){var h=it.heartbeat;if(!h)return 0;if(typeof h==="number")return h;var t=Date.parse(h);return isNaN(t)?0:t}
+  function sessionOf(it){var w=it.claimedBy||it.who||"";return /^session_/.test(String(w))?String(w):""}
+  function noWorker(it){return lane(it)==="doing"&&!hbMs(it)&&!sessionOf(it)&&!isBlocked(it)}
+  function quiet(it){return lane(it)==="doing"&&!!sessionOf(it)&&(!it.statusAt||Date.now()-it.statusAt>3*3600000)}
+  function isStalled(it){var t=hbMs(it);return lane(it)==="doing"&&t>0&&Date.now()-t>DAY}
+  var AG={prepared:"Claude prepared this",done:"Claude did this",partly:"Claude started this"};
+  function workerOf(it){return it.who||(it.agent&&!AG[it.agent]?it.agent:"")}
+  // v3.13: what a card shows up front. Its own summary; else its status and recommendation, each clipped.
+  function clip(s){s=String(s||"").trim();return s.length>160?s.slice(0,157)+"…":s}
+  function summaryOf(it){if(it.summary)return String(it.summary);return [it.status?clip(it.status):"",it.recommendation?"Rec: "+clip(it.recommendation):""].filter(Boolean).join("\n")}
+  // Steps are plain text; turn any https:// URL in them into a tappable link (text nodes only, never HTML).
+  function linkify(parent,text){
+    // v4.3: a full URL is a link; a full stop, comma or colon after it stays text, so the link still opens.
+    String(text).split(/(https?:\/\/[^\s)<>"]+)/).forEach(function(part,i){
+      if(i%2){var tail=(/[.,;:!?'\]]+$/.exec(part)||[""])[0];if(tail)part=part.slice(0,-tail.length);var a=el("a",null,part);a.href=part;a.target="_blank";a.rel="noopener noreferrer";parent.appendChild(a);if(tail)parent.appendChild(document.createTextNode(tail))}
+      else if(part)parent.appendChild(document.createTextNode(part));
+    });
+    return parent;
+  }
+  // v3.15: patchNotes. Malformed entries and items are dropped silently; an unknown type counts as "changed".
+  var PTYPES=[["new","New"],["changed","Changed"],["balance","Rebalanced"],["fixed","Fixed"],["removed","Removed"],["decided","Decided"],["process","Process"]];
+  // v3.16: each patch may carry a stage; unknown or missing means no stage (label "Patch").
+  var PSTAGES={planned:"Planned",dev:"On dev",live:"Released"};
+  function stageLabel(p){return p.stage?PSTAGES[p.stage]:"Patch"}
+  function patchesOf(it){
+    if(!it||!Array.isArray(it.patchNotes))return [];
+    var out=[];
+    it.patchNotes.forEach(function(p){
+      if(!p||typeof p!=="object"||!Array.isArray(p.items))return;
+      var items=[];
+      p.items.forEach(function(x){
+        if(!x||typeof x!=="object"||typeof x.text!=="string"||!x.text.trim())return;
+        var t=PTYPES.some(function(d){return d[0]===x.type})?x.type:"changed";
+        items.push({type:t,text:x.text});
+      });
+      if(items.length)out.push({at:typeof p.at==="string"?p.at:"",stage:(typeof p.stage==="string"&&Object.prototype.hasOwnProperty.call(PSTAGES,p.stage))?p.stage:"",items:items});
+    });
+    out.sort(function(a,b){return a.at<b.at?1:a.at>b.at?-1:0});
+    return out;
+  }
+  function patchLine(p){
+    var parts=[];
+    PTYPES.forEach(function(d){var n=p.items.filter(function(x){return x.type===d[0]}).length;if(n)parts.push(n+" "+d[1].toLowerCase())});
+    return stageLabel(p)+" "+(p.at?fmt(p.at)+": ":"")+parts.join(", ");
+  }
+  function patchNode(p){
+    var d=el("div",null);
+    d.appendChild(el("div","pdate",p.stage?stageLabel(p)+" \u00b7 "+(p.at?fmt(p.at):"Undated"):(p.at?fmt(p.at):"Undated")));
+    PTYPES.forEach(function(def){
+      var xs=p.items.filter(function(x){return x.type===def[0]});
+      if(!xs.length)return;
+      d.appendChild(el("span","ptag ptag-"+def[0],def[1]));
+      var ul=el("ul");xs.forEach(function(x){ul.appendChild(linkify(el("li"),x.text))});d.appendChild(ul);
+    });
+    return d;
+  }
+  // v4.3: action is one sentence saying what the owner must do and where; howTo holds the steps under it.
+  function actionOf(it){return typeof it.action==="string"&&it.action.trim()?it.action.trim():""}
+  function byId(id){return S.items.filter(function(i){return i.id===id})[0]}
+  // Blockers that still matter: a finished blocker no longer blocks.
+  // v4.4: an id that is not on the board may be an archived (finished) card, so it does not block; an id not yet looked up, or found nowhere, still blocks.
+  function blockers(it){return (Array.isArray(it.blockedBy)?it.blockedBy:[]).filter(function(b){var x=byId(b);if(x)return lane(x)!=="done";return !archived(b)})}
+  function isBlocked(it){return lane(it)!=="done"&&blockers(it).length>0}
+  function unblocks(it){return S.items.filter(function(o){return lane(o)!=="done"&&Array.isArray(o.blockedBy)&&o.blockedBy.indexOf(it.id)>=0}).length}
+  function groups(){var g=S.meta&&S.meta.groups;return Array.isArray(g)?g.filter(function(x){return x&&x.id}):[]}
+  function groupOf(it){if(!it.group)return null;return groups().filter(function(g){return g.id===it.group})[0]||null}
+  function colour(g){return g&&PALETTE.indexOf(g.colour)>=0?"var(--g-"+g.colour+")":"var(--g-none)"}
+  // v3.9: blockedBySam marks a card the owner is holding up (his decision, his hands, or parked by him).
+  function onSam(it){return !!it.blockedBySam&&lane(it)!=="done"}
+  // v3.10: priority marks the critical path. Either the field or a tag counts, so cards
+  // tagged by a session and cards ticked by the owner read the same; triage reads the same rule.
+  var PRI_TAGS=["#priority","#critical-path"];
+  function priTags(it){return (Array.isArray(it.tags)?it.tags:[]).filter(function(t){return PRI_TAGS.indexOf(String(t).toLowerCase())>=0})}
+  // v3.12 : priority is a level. "high", "medium" or "low" in the field; the v3.10
+  // boolean true and the two tags still read as high, so cards written by older sessions keep their
+  // place; no level at all reads as medium. Triage reads the same rule (docs/process/triage.md).
+  var LEVELS=["high","medium","low"],LEVEL_LABEL={high:"High",medium:"Medium",low:"Low"};
+  function level(it){var p=it.priority;if(p===true||priTags(it).length)return"high";if(typeof p==="string"&&LEVELS.indexOf(p.toLowerCase())>=0)return p.toLowerCase();return"medium"}
+  function levelRank(it){return LEVELS.indexOf(level(it))}
+  // addedBy is "sam" or "claude"; a card with neither shows nothing and sorts with Claude's.
+  function bySam(it){return it.addedBy==="sam"}
+  function isPri(it){return lane(it)!=="done"&&level(it)==="high"}
+  // IDs are never reused, even after a delete: take the highest seen in the items,
+  // the recorded highestId and the log, which names deleted IDs.
+  function idNum(id){var m=/^T(\d+)$/.exec(id||"");return m?+m[1]:0}
+  function highestId(){
+    var n=idNum(S.meta&&S.meta.highestId);
+    S.items.forEach(function(i){n=Math.max(n,idNum(i.id))});
+    S.log.forEach(function(l){(String(l.text||"").match(/\bT\d+\b/g)||[]).forEach(function(x){n=Math.max(n,idNum(x))})});
+    return n;
+  }
+  function nextId(){return"T"+String(highestId()+1).padStart(2,"0")}
+  function notice(msg){var n=$("notice");n.textContent="";if(msg){var d=el("div","notice",msg);n.appendChild(d)}}
+
+  async function write(ref,data,merge){
+    if(!S.db||!S.canWrite)return false;
+    try{ if(merge) await ref.update(data); else await ref.set(data); return true; }
+    catch(e){ if(e&&e.code==="invalid_argument"){S.canWrite=false;render();notice("This list is read-only for you.")} else if(e&&e.code==="unavailable"){notice("Couldn't save just now. Try again in a moment.")} else {notice("Couldn't save: "+(e&&e.message||"unknown error"))} return false; }
+  }
+  async function removeDoc(ref){
+    if(!S.db||!S.canWrite)return false;
+    try{ await ref.delete(); return true; }
+    catch(e){ notice("Couldn't delete: "+(e&&e.message||"unknown error")); return false; }
+  }
+  function logLine(text){ if(!S.db)return; var ts=Date.now(); write(S.db.doc("log/"+ts),{date:today(),ts:ts,text:text,source:"page"}); }
+  async function setItem(it,patch,logText){
+    var ok=await write(S.db.doc("items/"+it.id),Object.assign({updated:today()},patch),true);
+    if(ok&&logText)logLine(logText);
+    return ok;
+  }
+  function saved(){notice("Saved. The next board session you start picks it up.")}
+  function snap(cur,keys){var o={};keys.forEach(function(k){o[k]=cur[k]===undefined?null:cur[k]});return o}
+  // One press = response + the legacy fields. prev holds exactly the fields the press changes, so Undo can put them back.
+  // It is stored as a JSON string because the db merges nested objects recursively: an object would mix in the keys of an earlier response.
+  async function respond(it,verb){
+    var cur=byId(it.id)||it,L=lane(cur),text=(S.drafts[it.id]||"").trim(),at=Date.now(),keys,patch,logText;
+    if(verb==="accept"||verb==="rework"){
+      keys=["answer","answeredAt"];
+      patch={answer:(verb==="accept"?"Accept":"Needs more work")+(text?": "+text:""),answeredAt:at};
+      logText=verb==="accept"?"Accepted "+it.id+(text?": "+text:""):"Needs more work on "+it.id+(text?": "+text:"");
+    }else if(verb==="hold"){
+      keys=["section","prevSection"];patch={section:"hold",prevSection:L};
+      if(text){keys.push("samNotes","notesAt");patch.samNotes=notesOf(cur).concat([{text:text,at:at}]);patch.notesAt=at}
+      logText="Held "+it.id+(text?": "+text:"");
+    }else if(verb==="revive"){
+      keys=["section","prevSection"];patch={section:"later",prevSection:"hold"};
+      if(text){keys.push("steer","steerAt");patch.steer=text;patch.steerAt=today()}
+      logText="Revived "+it.id+(text?" \u2014 steer: "+text:"");
+    }else{
+      if(!window.confirm("Delete "+it.id+"? It moves to Done marked Deleted by you, and you can undo it."))return;
+      keys=["section","prevSection","doneDate","doneAt","closedBy","dropped","outcome"];
+      patch={section:"done",prevSection:L,doneDate:today(),doneAt:at,closedBy:"page",dropped:true,outcome:"Deleted by you"};
+      logText="Deleted "+it.id+": "+cur.title;
+    }
+    patch.response={verb:verb,text:text,at:at,prev:JSON.stringify(snap(cur,keys))};
+    if(await setItem(cur,patch,logText)){delete S.drafts[it.id];saved();render()}
+  }
+  async function undo(it){
+    var cur=byId(it.id)||it,r=respOf(cur);if(!r)return;
+    var patch={},prev=r.prev;
+    if(typeof prev==="string"){try{prev=JSON.parse(prev)}catch(e){prev=null}}
+    if(!prev||typeof prev!=="object")prev={};
+    Object.keys(prev).forEach(function(k){patch[k]=(prev[k]===null||prev[k]===undefined)?"":prev[k]});
+    patch.response=null;
+    if(await setItem(cur,patch,"Undid "+(VERBS[r.verb]||r.verb).replace(/^\S+\s/,"").toLowerCase()+" on "+it.id)){saved();render()}
+  }
+  // A comment alone: appended to samNotes, never touches response or the lane. It reads the card's latest copy so a note from another device survives.
+  async function postNote(it){
+    var cur=byId(it.id)||it,text=(S.drafts[it.id]||"").trim();if(!text)return;
+    var at=Date.now(),patch={samNotes:notesOf(cur).concat([{text:text,at:at}]),notesAt:at};
+    if(steerWaiting(cur)){patch.steerReply=text;patch.steerReplyAt=at}
+    if(await setItem(cur,patch,"Comment on "+it.id+": "+text)){delete S.drafts[it.id];saved();render()}
+  }
+  function respLine(it){
+    var r=respOf(it);if(!r)return null;
+    var d=el("div","resp"),pend=respPending(it),label=(VERBS[r.verb]||r.verb)+(r.text?": "+r.text:"");
+    d.textContent=(pend?"":"Picked up: ")+label+" \u00b7 "+fmtMs(r.at);
+    if(pend){d.className="resp pend";if(S.canWrite&&S.db){d.appendChild(document.createTextNode(" \u00b7 "));var u=el("button",null,"Undo");u.type="button";u.addEventListener("click",function(){undo(it)});d.appendChild(u)}}
+    return d;
+  }
+  // v4.2 : one tap sets a card's priority. It writes the same field the editor writes, and lowering
+  // from High also drops the legacy priority tags, exactly as the editor's Save does, so triage reads the same level.
+  var PRI_SHORT={high:"High",medium:"Med",low:"Low"};
+  function prioSwitch(it){
+    var g=el("div","prio");g.setAttribute("role","group");g.setAttribute("aria-label","Priority of "+it.id);
+    g.appendChild(el("span","plbl","Priority"));
+    var cur=level(it);
+    LEVELS.forEach(function(v){
+      var x=el("button","p-"+v,PRI_SHORT[v]);x.type="button";x.setAttribute("aria-pressed",v===cur?"true":"false");x.title=LEVEL_LABEL[v]+" priority";
+      x.addEventListener("click",function(){setPriority(it,v)});g.appendChild(x);
+    });
+    return g;
+  }
+  async function setPriority(it,v){
+    var cur=byId(it.id)||it,was=level(cur);if(was===v)return;
+    var p={priority:v};
+    if(v!=="high"&&priTags(cur).length&&Array.isArray(cur.tags))p.tags=cur.tags.filter(function(t){return PRI_TAGS.indexOf(String(t).toLowerCase())<0});
+    if(await setItem(cur,p,"Priority of "+it.id+": "+LEVEL_LABEL[was]+" to "+LEVEL_LABEL[v])){
+      notice("Saved: "+it.id+" is now "+LEVEL_LABEL[v]+" priority.");
+      setTimeout(function(){var n=document.getElementById("item-"+it.id);if(!n)return;n.scrollIntoView({block:"nearest",behavior:"smooth"});n.classList.add("flash");setTimeout(function(){n.classList.remove("flash")},900)},120);
+    }
+  }
+  // v4.0: the one control block, identical on every card in every lane.
+  function controls(it,L){
+    var w=el("div","ctl"),ta=document.createElement("textarea");
+    ta.className="cmt";ta.rows=2;ta.value=S.drafts[it.id]||"";ta.placeholder="Steer or feedback\u2026";ta.setAttribute("aria-label","Comment on "+it.id);
+    ta.addEventListener("input",function(){S.drafts[it.id]=ta.value});
+    w.appendChild(ta);
+    var pr=el("div","cpost"),post=el("button","act ghost small","Post");post.type="button";
+    post.addEventListener("click",function(){postNote(it)});pr.appendChild(post);w.appendChild(pr);
+    var b=el("div","cardbtns");
+    if(L!=="done")b.appendChild(prioSwitch(it));
+    function add(cls,text,verb){var x=el("button",cls,text);x.type="button";x.addEventListener("click",function(){respond(it,verb)});b.appendChild(x);return x}
+    add("act","\u2713 Accept","accept");
+    add("act ghost","\u21bb Needs more work","rework");
+    if(L==="hold")add("act ghost","\u25b6 Revive","revive");else add("act ghost","\u23f8 Hold","hold");
+    add("act ghost del","\ud83d\uddd1 Delete","delete");
+    w.appendChild(b);return w;
+  }
+
+  // v4.4: itemNode(it,true) draws an archived card: read-only, with an Archived badge, no controls and no editor.
+  function itemNode(it,arch){
+    var L=lane(it),mine=pendingAnswer(it)||closedByYou(it),g=groupOf(it);
+    var li=el("li","item"+(mine?" is-answered":"")+(L==="done"?" done":"")+(arch?" arch":"")+(isLate(it)?" is-late":"")+(onSam(it)?" is-you":"")+(isPri(it)?" is-pri":""));li.id="item-"+it.id;
+    if(g&&!onSam(it)&&!isPri(it))li.style.setProperty("--gc",colour(g));
+    var row=el("div","row");
+
+    var body=el("div","body");
+    var t=el("button","title");t.type="button";t.setAttribute("aria-expanded",(arch?S.openArch:S.open)===it.id?"true":"false");
+    var live=L==="doing"&&(hbMs(it)||sessionOf(it))&&!isStalled(it)&&!quiet(it)&&!isBlocked(it);
+    if(live)t.appendChild(el("span","live"));if(mine)t.appendChild(el("span","tick","✓"));
+    t.appendChild(el("span","id",it.id));t.appendChild(document.createTextNode(it.title||"(untitled)"));
+    if(g){var gc=el("span","gchip",g.label||g.id);gc.style.setProperty("--gc",colour(g));t.appendChild(gc)}
+    if(onSam(it))t.appendChild(el("span","badge you","Blocked by you"));
+    if(isPri(it))t.appendChild(el("span","badge pri","High"));
+    if(L!=="done"&&level(it)==="low")t.appendChild(el("span","badge low","Low"));
+    if(L==="later"&&packPackable(it)&&!packMapped(it,packOpts().areas))t.appendChild(el("span","badge amber","Provisional"));
+    var uk=L!=="done"&&L!=="needs-you"&&!arch?waiters(it):0;if(uk)t.appendChild(el("span","badge unblocks","Unlocks "+uk));
+    if(it.redTier)t.appendChild(el("span","badge red","Red tier"));
+    if(it.agent&&AG[it.agent])t.appendChild(el("span","badge",AG[it.agent]));
+    var ar=respOf(it),viaResp=!!ar&&(ar.verb==="accept"||ar.verb==="rework");
+    if(pendingAnswer(it)&&!viaResp)t.appendChild(el("span","badge mine","Answered, Claude picks this up"));
+    if(closedByYou(it))t.appendChild(el("span","badge mine","Closed by you"));
+    if(it.reply&&!it.answer&&L!=="done")t.appendChild(el("span","badge","Claude replied"));
+    if(steerWaiting(it))t.appendChild(el("span","badge amber","Claude asks for steer"));
+    if(unseenSteer(it)||newNotes(it))t.appendChild(el("span","badge mine","Steer for Claude"));
+    if(arch)t.appendChild(el("span","badge","Archived"));
+    t.addEventListener("click",function(){if(arch)S.openArch=S.openArch===it.id?null:it.id;else S.open=S.open===it.id?null:it.id;render()});
+    body.appendChild(t);
+    var rl=arch?null:respLine(it);if(rl)body.appendChild(rl);
+
+    var sub=el("div","sub"),bits=[];
+    if(L==="done"){ if(it.doneDate)bits.push(["Done "+fmt(it.doneDate)]); if(it.outcome)bits.push([it.outcome]); if(it.dropped)bits.push(["Dropped"]);
+      if(arch){if(it.created)bits.push(["Added "+fmt(it.created)]);if(it.archivedAt)bits.push(["Archived "+new Date(+it.archivedAt).toLocaleDateString("en-GB",{day:"numeric",month:"short"})])} }
+    else{
+      // The worker session's label: who (preferred) or a non-badge agent value.
+      var worker=workerOf(it);
+      if(L==="doing"&&sessionOf(it))bits.push(["Session "+sessionOf(it).slice(8,16)]);
+      if(it.created)bits.push(["Added "+fmt(it.created)+(it.addedBy==="sam"?" by you":""),it.addedBy==="sam"?"bysam":""]);
+      else if(it.addedBy==="sam")bits.push(["Added by you","bysam"]);
+      if(it.chaseAgain)bits.push([(isChase(it)?"Chase now, due ":"Chase ")+fmt(it.chaseAgain),isChase(it)?"chase":""]);
+      if(L==="hold"&&it.revisitOn)bits.push([revisitDue(it)?"Revisit due "+fmt(it.revisitOn):"Revisit "+fmt(it.revisitOn),revisitDue(it)?"chase":""]);
+      if(L==="doing"&&it.statusAt){var old=Date.now()-it.statusAt>3*3600000;bits.push(["Updated "+ago(it.statusAt),old?"stale":""])}else if(L==="doing")bits.push(["No update recorded","stale"]);
+    }
+    bits.forEach(function(b,i){ if(i)sub.appendChild(document.createTextNode(", ")); sub.appendChild(el("span",b[1]||"",b[0])); });
+    if(bits.length)body.appendChild(sub);
+    if((L!=="done"||arch)&&actionOf(it)){var ac=el("div","action");ac.appendChild(el("b",null,"You: "));linkify(ac,actionOf(it));body.appendChild(ac)}
+    // v4.3.1 : what changed for the player is the first thing to read, so an open card shows its latest patch in full.
+    var pl=patchesOf(it);
+    if(L!=="done"&&pl.length){var fp=el("div","pnotes front");fp.appendChild(patchNode(pl[0]));body.appendChild(fp)}
+    if(L!=="done"||arch){var sm=summaryOf(it);if(sm)body.appendChild(linkify(el("div","summary"),sm))}
+    if(L==="done"&&pl.length)body.appendChild(el("div","patchline",patchLine(pl[0])));
+
+    if(L!=="done"){
+      var chips=el("div","links");
+      if(noWorker(it))chips.appendChild(el("span","badge amber","No session on this"));
+      else if(quiet(it))chips.appendChild(el("span","badge amber","Working, but quiet "+(it.statusAt?"since "+ago(it.statusAt).replace(" ago",""):"so far")));
+      else if(L==="doing"&&sessionOf(it)&&!isBlocked(it))chips.appendChild(el("span","badge working","Session working now"));
+      if(isStalled(it))chips.appendChild(el("span","badge amber","Stalled, last heartbeat "+ago(hbMs(it))));
+      blockers(it).forEach(function(b){chips.appendChild(el("span","badge block",(L==="later"?"Waits for ":"Blocked by ")+b))});
+      var n=L==="needs-you"?unblocks(it):0;
+      if(n)chips.appendChild(el("span","badge unblocks","Unlocks "+n));
+      if(chips.childNodes.length)body.appendChild(chips);
+    }
+    if(it.steer&&L!=="done"){var st=el("div","said steer");st.appendChild(el("b",null,"Steer"+(it.steerAt?" ("+fmt(it.steerAt)+")":"")+": "));linkify(st,it.steer);body.appendChild(st)}
+
+    function said(who,text,parent,cls){var d=el("div","said"+(cls?" "+cls:""));d.appendChild(el("b",null,who+": "));linkify(d,text);(parent||body).appendChild(d)}
+    if(it.prevAnswer)said("You",it.prevAnswer);
+    if(it.reply)said("Claude",it.reply);
+    if(it.answer&&!viaResp)said("You",it.answer);
+
+    // v3.6: Claude asks for steer on any open card. v4.0: the comment box below answers it (Post), so there is no reply field here.
+    if(it.steerAsk&&L!=="done"){
+      var sk=el("div","steerask");
+      said("Claude asks"+(it.steerAskAt?" ("+fmtMs(it.steerAskAt)+")":""),it.steerAsk,sk,"steer");
+      if(it.steerReply)said("Your steer"+(unseenSteer(it)?", not yet read by Claude":""),it.steerReply,sk);
+      body.appendChild(sk);
+    }
+
+    // v3.6: the owner's running notes. Shown on every card in every lane; adding one never moves or closes the card.
+    var ns=notesOf(it),seen=+it.notesSeen||0;
+    if(ns.length){
+      var nl=el("div","notelist");nl.appendChild(el("div","lbl","Your notes"));
+      ns.forEach(function(x,i){said(fmtMs(x&&x.at)+(i>=seen?", new":""),(x&&x.text)||"",nl,"note"+(i>=seen?" new":""))});
+      body.appendChild(nl);
+    }
+    if(arch){if(S.openArch===it.id)body.appendChild(archBody(it))}
+    else{
+      if(S.canWrite&&S.db)body.appendChild(controls(it,L));
+      if(S.open===it.id)body.appendChild(editor(it));
+    }
+    row.appendChild(body);li.appendChild(row);return li;
+  }
+
+  function field(label,input){var l=el("label",null,label);l.appendChild(input);return l}
+  function inp(type,val){var i=document.createElement("input");i.type=type;i.value=val||"";i.disabled=!S.canWrite;return i}
+  function groupSelect(current){
+    var s=document.createElement("select");s.disabled=!S.canWrite;
+    var o=el("option",null,"No group");o.value="";s.appendChild(o);
+    groups().forEach(function(g){var x=el("option",null,g.label||g.id);x.value=g.id;if(g.id===current)x.selected=true;s.appendChild(x)});
+    return s;
+  }
+  function editor(it){
+    var box=el("div","editor"),L=lane(it);
+    var title=inp("text",it.title);
+    var sec=document.createElement("select");sec.disabled=!S.canWrite;
+    SECTIONS.filter(function(s){return s[0]!=="withclaude"&&(s[0]!=="done"||L==="done")}).forEach(function(s){var o=el("option",null,s[1]);o.value=s[0];if(s[0]===L)o.selected=true;sec.appendChild(o)});
+    var grp=groupSelect(it.group);
+    var from=inp("text",it.from),chase=inp("date",it.chaseAgain),ref=inp("text",it.ref),outcome=inp("text",it.outcome);
+    var blk=inp("text",(Array.isArray(it.blockedBy)?it.blockedBy:[]).join(", "));blk.placeholder="e.g. T12, T14";
+    var rev=inp("date",it.revisitOn);
+    var notes=document.createElement("textarea");notes.value=it.notes||"";notes.disabled=!S.canWrite;
+    var sumTxt=summaryOf(it),pls=patchesOf(it);
+    var ctxTxt=(typeof it.context==="string"&&it.context.trim())?it.context:sumTxt;
+    if(ctxTxt){box.appendChild(el("div","lbl","What this is"));box.appendChild(linkify(el("p","ask"),ctxTxt))}
+    // v4.3.1: patch notes sit straight after What this is. An open card already shows its latest patch on the front, so only earlier ones are listed here.
+    if(pls.length){
+      var pn=el("div","pnotes"),front=L!=="done";
+      if(!front){pn.appendChild(el("div","lbl","Patch notes"));pn.appendChild(patchNode(pls[0]))}
+      if(pls.length>1){var ep=el("details","more");ep.appendChild(el("summary",null,"Earlier patches ("+(pls.length-1)+")"));pls.slice(1).forEach(function(p){ep.appendChild(patchNode(p))});pn.appendChild(ep)}
+      if(pn.childNodes.length)box.appendChild(pn);
+    }
+    box.appendChild(el("div","lbl","What you need to do"));
+    if(actionOf(it)){
+      box.appendChild(linkify(el("p","ask action"),actionOf(it)));
+      if(Array.isArray(it.howTo)&&it.howTo.length){
+        box.appendChild(el("div","lbl","Steps"));
+        var ol0=el("ol","howto"); it.howTo.forEach(function(h){ol0.appendChild(linkify(el("li"),String(h)))}); box.appendChild(ol0);
+      }
+    }else if(Array.isArray(it.howTo)&&it.howTo.length){
+      var ol=el("ol","howto"); it.howTo.forEach(function(h){ol.appendChild(linkify(el("li"),String(h)))}); box.appendChild(ol);
+    }else if(typeof it.ask==="string"&&it.ask.trim()){
+      box.appendChild(linkify(el("p","ask"),it.ask));
+    }else if(L==="needs-you"&&sumTxt){
+      box.appendChild(linkify(el("p","ask"),sumTxt));
+    }else{
+      box.appendChild(el("p","ask","Nothing needed from you."));
+    }
+    if(it.draft){
+      box.appendChild(el("div","lbl","Ready-to-use text"));
+      var dr=el("div","draft",it.draft); dr.tabIndex=0; box.appendChild(dr);
+      var cp=el("button","act ghost","Copy text"); cp.type="button";
+      cp.addEventListener("click",async function(){
+        try{ await navigator.clipboard.writeText(it.draft); cp.textContent="Copied"; }
+        catch(e){ var r=document.createRange(); r.selectNodeContents(dr); var sel=window.getSelection(); sel.removeAllRanges(); sel.addRange(r); cp.textContent="Selected, now copy"; }
+        setTimeout(function(){cp.textContent="Copy text"},2500);
+      });
+      var cb2=el("div","btns"); cb2.appendChild(cp); box.appendChild(cb2);
+    }
+    if(Array.isArray(it.lookFor)&&it.lookFor.length){
+      box.appendChild(el("div","lbl","What to look for"));
+      var ul2=el("ul","howto dots"); it.lookFor.forEach(function(h){ul2.appendChild(linkify(el("li"),String(h)))}); box.appendChild(ul2);
+    }else if(typeof it.lookFor==="string"&&it.lookFor.trim()){
+      box.appendChild(el("div","lbl","What to look for"));box.appendChild(linkify(el("p","ask"),it.lookFor));
+    }
+    var onAcc=typeof it.onAccept==="string"&&it.onAccept.trim()?it.onAccept:(typeof it.onTick==="string"?it.onTick:"");
+    if(onAcc.trim()){
+      box.appendChild(el("div","lbl","When you accept"));box.appendChild(linkify(el("p","ask"),onAcc));
+    }
+    var more=el("details","more");more.appendChild(el("summary",null,"Full detail (for Claude)"));
+    function dl(label,v){if(!v)return;more.appendChild(el("div","lbl",label));more.appendChild(linkify(el("p","ask"),v))}
+    dl("Status",it.status);dl("Recommendation",it.recommendation);dl("From",it.from);dl("Who",it.who);dl("Reference",it.ref);dl("See",it.link);
+    if(Array.isArray(it.links)&&it.links.length){var lks=el("div","links");it.links.forEach(function(l){var u=typeof l==="string"?l:(l&&l.url);if(!/^https?:\/\//.test(u||""))return;var a=el("a",null,(l&&l.label)||u);a.href=u;a.target="_blank";a.rel="noopener noreferrer";lks.appendChild(a)});if(lks.childNodes.length)more.appendChild(lks)}
+    notes.rows=10;more.appendChild(field("Notes",notes));
+    box.appendChild(more);
+    var outer=box;box=el("details","more");box.appendChild(el("summary",null,"Edit card"));outer.appendChild(box);
+    box.appendChild(field("Task",title));
+    var two=el("div","two");two.appendChild(field("Section",sec));two.appendChild(field("Group",grp));box.appendChild(two);
+    var two1=el("div","two");two1.appendChild(field("Blocked by (ids)",blk));box.appendChild(two1);
+    var two2=el("div","two");two2.appendChild(field("Waiting on (who)",from));two2.appendChild(field("Chase again",chase));box.appendChild(two2);
+    var two3=el("div","two");two3.appendChild(field("Reference no.",ref));two3.appendChild(field("Outcome",outcome));box.appendChild(two3);
+    if(L==="hold"||sec.value==="hold")box.appendChild(field("Revisit on",rev));
+    var you=document.createElement("input");you.type="checkbox";you.checked=!!it.blockedBySam;you.disabled=!S.canWrite;
+    var yl=el("label","youbox");yl.appendChild(you);yl.appendChild(document.createTextNode("Blocked by you (waits on your decision or hands)"));box.appendChild(yl);
+    // v3.10: Priority. Ticked when the field or a tag says so; unticking clears both, so the card really drops off the path.
+    // v3.12: Priority is a level, and who added the card can be corrected here.
+    var pri=document.createElement("select");pri.disabled=!S.canWrite;
+    LEVELS.forEach(function(v){var o=el("option",null,LEVEL_LABEL[v]);o.value=v;if(v===level(it))o.selected=true;pri.appendChild(o)});
+    var by=document.createElement("select");by.disabled=!S.canWrite;
+    [["","Not recorded"],["sam","You"],["claude","Claude"]].forEach(function(v){var o=el("option",null,v[1]);o.value=v[0];if(v[0]===(it.addedBy||""))o.selected=true;by.appendChild(o)});
+    var two4=el("div","two");two4.appendChild(field("Priority (high first, then medium, then low)",pri));two4.appendChild(field("Added by",by));box.appendChild(two4);
+    if(S.canWrite){
+      var btns=el("div","btns");
+      var save=el("button","act","Save changes");save.type="button";
+      save.addEventListener("click",function(){
+        var ids=blk.value.split(/[\s,]+/).map(function(x){return x.trim().toUpperCase()}).filter(function(x){return x&&x!==it.id});
+        var p={title:title.value.trim()||it.title,section:sec.value,group:grp.value,blockedBy:ids,from:from.value.trim(),chaseAgain:chase.value,ref:ref.value.trim(),outcome:outcome.value.trim(),notes:notes.value,revisitOn:rev.value,blockedBySam:you.checked,priority:pri.value};
+        if(by.value)p.addedBy=by.value;
+        if(pri.value!=="high"&&priTags(it).length&&Array.isArray(it.tags))p.tags=it.tags.filter(function(t){return PRI_TAGS.indexOf(String(t).toLowerCase())<0});
+        if(p.section==="done"&&L!=="done"){p.doneDate=today();p.doneAt=Date.now();p.closedBy="page";p.prevSection=L}
+        if(p.section!==L)p.prevSection=p.prevSection||L;
+        var moved=p.section!==L?" (moved to "+labelOf(p.section)+")":"";
+        S.open=null;setItem(it,p,"Updated "+it.id+moved);
+      });
+      var del=el("button","act danger","Delete permanently");del.type="button";
+      del.addEventListener("click",async function(){
+        if(!window.confirm("Delete "+it.id+" permanently? This can't be undone."))return;
+        var top=Math.max(highestId(),idNum(it.id));
+        S.open=null;
+        if(await removeDoc(S.db.doc("items/"+it.id))){
+          logLine("Deleted "+it.id+": "+it.title);
+          write(S.db.doc("meta/project"),{highestId:"T"+String(top).padStart(2,"0")},true);
+        }
+      });
+      btns.appendChild(save);btns.appendChild(del);box.appendChild(btns);
+    }
+    return outer;
+  }
+
+  function sortNeeds(a,b){return (pendingAnswer(b)-pendingAnswer(a))||(onSam(b)-onSam(a))||(levelRank(a)-levelRank(b))||(unblocks(b)-unblocks(a))||byOrder(a,b)}
+
+  function typing(){var a=document.activeElement;return !!(a&&a.closest&&a.closest(".editor,.add,.ctl")&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))}
+  document.addEventListener("focusout",function(){setTimeout(function(){if(S.pending&&!typing())render()},250)});
+  // v4.6: the page is the header, the count band, one list for the current tab and part, and the pinned parts row and tabs (renderOverview).
+  function render(){
+    if(typing()){S.pending=true;return}
+    S.pending=false;applyLabels();fillThemes();
+    var m=S.meta||{};
+    document.title=(m.title?m.title+": ":"")+"To-do";
+    $("title").textContent=m.title||"To-do";
+    $("goal").textContent=m.goal?("Goal: "+m.goal):"";
+    $("meta").textContent=m.lastSession?("Last session "+fmt(m.lastSession)):"";
+    renderOverview();
+  }
+  // v3.12: Blocked by you, then the level, then the owner's cards ahead of Claude's, then order.
+  function byOrder(a,b){return(onSam(b)-onSam(a))||(levelRank(a)-levelRank(b))||(bySam(b)-bySam(a))||(a.order||999)-(b.order||999)||String(a.id).localeCompare(String(b.id))}
+  function byDone(a,b){return String(b.doneDate||"").localeCompare(String(a.doneDate||""))}
+
+  // The planner and the mover, byte for byte from tools/boardArchive.mjs (plain ES5, no document, window or console).
+// BEGIN planArchive
+/** The number in a card id (T1234 gives 1234); 0 when the id has none. */
+function idNumber(id) {
+  var m = /^T(\d+)$/.exec(String(id || ''));
+  return m ? Number(m[1]) : 0;
+}
+
+/** The largest Tn number among the ids, as a number (0 for none). */
+function highestIdOf(ids) {
+  var top = 0;
+  for (var i = 0; i < ids.length; i += 1) top = Math.max(top, idNumber(ids[i]));
+  return top;
+}
+
+/** Ids ordered by number (T99 before T401); an id with no number goes last, by text. */
+function sortCardIds(ids) {
+  function rank(id) {
+    var m = /\d+/.exec(id);
+    return m ? Number(m[0]) : Infinity;
+  }
+  return ids.slice().sort(function (a, b) {
+    var d = rank(a) - rank(b);
+    if (d !== 0 && !isNaN(d)) return d;
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+}
+
+/** The card's response when it has one: an object with a truthy `verb` and a numeric `at` above 0; else null. */
+function responseOf(card) {
+  var r = card.response;
+  if (r && typeof r === 'object' && r.verb && typeof r.at === 'number' && r.at > 0) return r;
+  return null;
+}
+
+/** True when the card's response has been recorded by a board session (a recorded card with no `recordedAt` counts: older cards were stamped before it existed). */
+function responseRecorded(card, response) {
+  if (!card.recorded) return false;
+  return card.recordedAt === undefined || Number(card.recordedAt) >= response.at;
+}
+
+/**
+ * The stage ('planned', 'dev' or 'live') of the card's newest patch note, '' when it has none.
+ * Reads patchNotes as the board page does: an entry counts only when it is an object whose `items`
+ * array holds an object with a non-blank string `text`; the newest is the greatest `at` string
+ * (a non-string `at` counts as ''), and among equal `at` the entry earliest in the array.
+ */
+function newestPatchStage(card) {
+  var notes = Array.isArray(card.patchNotes) ? card.patchNotes : [];
+  var best = null;
+  var bestAt = '';
+  for (var i = 0; i < notes.length; i += 1) {
+    var entry = notes[i];
+    if (!entry || typeof entry !== 'object' || !Array.isArray(entry.items)) continue;
+    var hasText = false;
+    for (var j = 0; j < entry.items.length; j += 1) {
+      var item = entry.items[j];
+      if (item && typeof item === 'object' && typeof item.text === 'string' && item.text.trim() !== '') hasText = true;
+    }
+    if (!hasText) continue;
+    var at = typeof entry.at === 'string' ? entry.at : '';
+    if (best === null || at > bestAt) {
+      best = entry;
+      bestAt = at;
+    }
+  }
+  if (best === null) return '';
+  return best.stage === 'planned' || best.stage === 'dev' || best.stage === 'live' ? best.stage : '';
+}
+
+/**
+ * Which finished cards move to the archive and which stay, and why.
+ * `cards` are objects with an `id` and the card's fields. Only `section: "done"` cards appear in the
+ * result. A done card stays, the first reason below that matches winning, when:
+ *   "awaiting board session": the owner's response is not yet recorded by a board session (a response with
+ *     no `recorded`, or a `recordedAt` older than the response), or `answeredAt` or `notesAt` is later
+ *     than `boardSessionAt`, or `closedBy` is "page" and `doneAt` is later than `boardSessionAt`.
+ *     When `boardSessionAt` is not a number nothing is known, so a response, `answeredAt`, `notesAt`
+ *     or a page-close `doneAt` all keep the card (the safe side);
+ *   "on dev": its newest patch note has stage "dev";
+ *   "planned": its newest patch note has stage "planned";
+ *   "blocks <id>": a card that is not done names it in `blockedBy`.
+ * Every other done card moves.
+ * @param {any[]} cards
+ * @param {{ boardSessionAt?: number }} options
+ */
+function planArchive(cards, options) {
+  var known = typeof options.boardSessionAt === 'number';
+  var sessionAt = known ? options.boardSessionAt : 0;
+  var blocked = {};
+  var i;
+  var j;
+  for (i = 0; i < cards.length; i += 1) {
+    if (cards[i].section === 'done' || !Array.isArray(cards[i].blockedBy)) continue;
+    for (j = 0; j < cards[i].blockedBy.length; j += 1) blocked[String(cards[i].blockedBy[j])] = cards[i].id;
+  }
+  var move = [];
+  var keep = [];
+  for (i = 0; i < cards.length; i += 1) {
+    var card = cards[i];
+    if (card.section !== 'done') continue;
+    var id = String(card.id);
+    var response = responseOf(card);
+    var pageClose = card.closedBy === 'page' && typeof card.doneAt === 'number';
+    var waiting = false;
+    if (response !== null && !responseRecorded(card, response)) waiting = true;
+    else if (!known) waiting = response !== null || typeof card.answeredAt === 'number' || typeof card.notesAt === 'number' || pageClose;
+    else {
+      waiting =
+        (typeof card.answeredAt === 'number' && card.answeredAt > sessionAt) ||
+        (typeof card.notesAt === 'number' && card.notesAt > sessionAt) ||
+        (pageClose && card.doneAt > sessionAt);
+    }
+    var stage = newestPatchStage(card);
+    var reason = '';
+    if (waiting) reason = 'awaiting board session';
+    else if (stage === 'dev') reason = 'on dev';
+    else if (stage === 'planned') reason = 'planned';
+    else if (Object.prototype.hasOwnProperty.call(blocked, id)) reason = 'blocks ' + blocked[id];
+    if (reason === '') move.push(id);
+    else keep.push({ id: id, reason: reason });
+  }
+  var order = sortCardIds(move.concat(keep.map(function (k) { return k.id; })));
+  var reasonOf = {};
+  for (i = 0; i < keep.length; i += 1) reasonOf[keep[i].id] = keep[i].reason;
+  var sortedKeep = [];
+  var sortedMove = [];
+  for (i = 0; i < order.length; i += 1) {
+    if (Object.prototype.hasOwnProperty.call(reasonOf, order[i])) sortedKeep.push({ id: order[i], reason: reasonOf[order[i]] });
+    else sortedMove.push(order[i]);
+  }
+  return { move: sortedMove, keep: sortedKeep };
+}
+// END planArchive
+// BEGIN archiveMover
+/** JSON text with object keys sorted at every depth (arrays keep their order); an undefined value is dropped as JSON drops it. */
+function canon(value) {
+  var i;
+  if (value === null || typeof value !== 'object') {
+    var plain = JSON.stringify(value);
+    return plain === undefined ? 'null' : plain;
+  }
+  if (Array.isArray(value)) {
+    var items = [];
+    for (i = 0; i < value.length; i += 1) items.push(canon(value[i]));
+    return '[' + items.join(',') + ']';
+  }
+  var keys = [];
+  for (var key in value) {
+    if (Object.prototype.hasOwnProperty.call(value, key) && value[key] !== undefined && typeof value[key] !== 'function') keys.push(key);
+  }
+  keys.sort();
+  var parts = [];
+  for (i = 0; i < keys.length; i += 1) parts.push(JSON.stringify(keys[i]) + ':' + canon(value[keys[i]]));
+  return '{' + parts.join(',') + '}';
+}
+
+/** A shallow copy of a card without its top-level `id` and `archivedAt`. */
+function withoutIdentity(card) {
+  var out = {};
+  for (var key in card) {
+    if (Object.prototype.hasOwnProperty.call(card, key) && key !== 'id' && key !== 'archivedAt') out[key] = card[key];
+  }
+  return out;
+}
+
+/** True when two cards hold the same fields, ignoring a top-level `id` and `archivedAt` and the order of object keys. */
+function sameCard(a, b) {
+  if (!a || typeof a !== 'object' || !b || typeof b !== 'object') return false;
+  return canon(withoutIdentity(a)) === canon(withoutIdentity(b));
+}
+
+/**
+ * Moves finished cards from items to archive, one at a time, each verified before it leaves.
+ * store: { getItem(id) -> Promise<object|null>, getArchived(id) -> Promise<object|null>,
+ *          setArchived(id, data) -> Promise, deleteItem(id) -> Promise,
+ *          bumpHighest(number) -> Promise<boolean> }   // true once meta/project.highestId >= number
+ * ids: the plan's move list. expected: map id -> the card fields the plan was made from.
+ * options: { now(): number, wait(ms): Promise, pauseMs?: 150, maxPauseMs?: 10000,
+ *            isStopped?(): boolean, onProgress?(state) }
+ * Resolves { moved: [ids], skipped: [{id, why}], stopped: '' | why }; it never rejects.
+ *
+ * Order per card: getItem, getArchived, setArchived, getArchived again, deleteItem. The item is only
+ * deleted once the archive copy has been read back equal, so a crash at any point leaves the card in
+ * items, in archive, or in both (the next run repairs "both"). A refusal from the store ("resource_exhausted"
+ * or "unavailable") doubles the pause and retries the same card; the count and the pause reset when a card finishes.
+ */
+function runArchive(store, ids, expected, options) {
+  var startPause = typeof options.pauseMs === 'number' ? options.pauseMs : 150;
+  var maxPause = typeof options.maxPauseMs === 'number' ? options.maxPauseMs : 10000;
+  var result = { moved: [], skipped: [], stopped: '' };
+  var pause = startPause;
+  var refusals = 0;
+  if (ids.length === 0) return Promise.resolve(result);
+
+  function refusalCode(err) {
+    var code = err && err.code;
+    return code === 'resource_exhausted' || code === 'unavailable' ? code : '';
+  }
+
+  function messageOf(err) {
+    return err && err.message ? String(err.message) : String(err);
+  }
+
+  /** Moves one card: resolves true when it left items, false when it was skipped; throws { stopRun } to end the whole run. */
+  function moveOne(id) {
+    return store.getItem(id).then(function (item) {
+      if (item === null || item === undefined) {
+        result.skipped.push({ id: id, why: 'gone' });
+        return false;
+      }
+      if (!sameCard(item, expected[id])) {
+        result.skipped.push({ id: id, why: 'changed' });
+        return false;
+      }
+      return store.getArchived(id).then(function (archived) {
+        if (archived && sameCard(archived, item)) return true;
+        var data = {};
+        for (var key in item) {
+          if (Object.prototype.hasOwnProperty.call(item, key)) data[key] = item[key];
+        }
+        data.archivedAt = options.now();
+        return store
+          .setArchived(id, data)
+          .then(function () {
+            return store.getArchived(id);
+          })
+          .then(function (readBack) {
+            if (!readBack || !sameCard(readBack, item)) throw { stopRun: id + ' did not read back the same' };
+            return true;
+          });
+      }).then(function (verified) {
+        if (!verified) return false;
+        return store.deleteItem(id).then(function () {
+          return true;
+        });
+      });
+    });
+  }
+
+  function next(index) {
+    if (index >= ids.length) return Promise.resolve(result);
+    if (options.isStopped && options.isStopped()) {
+      result.stopped = 'stopped';
+      return Promise.resolve(result);
+    }
+    var id = String(ids[index]);
+    return moveOne(id).then(
+      function (moved) {
+        refusals = 0;
+        pause = startPause;
+        if (moved) {
+          result.moved.push(id);
+          if (options.onProgress) options.onProgress({ moved: result.moved.length, total: ids.length, id: id });
+          if (index + 1 < ids.length) {
+            return options.wait(pause).then(function () {
+              return next(index + 1);
+            });
+          }
+        }
+        return next(index + 1);
+      },
+      function (err) {
+        if (err && err.stopRun !== undefined) {
+          result.stopped = err.stopRun;
+          return result;
+        }
+        var code = refusalCode(err);
+        if (code === '') {
+          result.stopped = id + ': ' + messageOf(err);
+          return result;
+        }
+        refusals += 1;
+        if (refusals >= 3) {
+          result.stopped = 'the store refused 3 times in a row (' + code + ')';
+          return result;
+        }
+        pause = Math.min(pause * 2, maxPause);
+        return options.wait(pause).then(function () {
+          return next(index);
+        });
+      }
+    );
+  }
+
+  return Promise.resolve()
+    .then(function () {
+      return store.bumpHighest(highestIdOf(ids));
+    })
+    .then(
+      function (recorded) {
+        if (!recorded) {
+          result.stopped = 'highest id not recorded';
+          return result;
+        }
+        return next(0);
+      },
+      function () {
+        result.stopped = 'highest id not recorded';
+        return result;
+      }
+    )
+    .then(null, function (err) {
+      // A callback of the caller's (onProgress, wait, isStopped) threw: end the run, never reject.
+      result.stopped = messageOf(err);
+      return result;
+    });
+}
+// END archiveMover
+
+// BEGIN packQueue
+// Packs the open cards into bundles of up to 5. Plain ES5, no
+// document, window or console, and no clock: the caller passes `now`. tools/boardQueue.mjs runs this very text from the page
+// file, so the page and the tool can never disagree. Ties are always broken by a fixed field (id last), and nothing here reads
+// the order of object keys, so the same cards give the same queue.
+var PQ_DEFAULT_AREAS = ['ui', 'gameplay', 'content', 'tooling', 'release'];
+var PQ_LEVELS = ['high', 'medium', 'low'];
+var PQ_LIVE_DAYS = 7;
+var PQ_CAP = 5;
+var PQ_NOT_PACKABLE_KINDS = ['playtest', 'human', 'human-only', 'merge', 'continuation'];
+var PQ_LANES = ['needs-you', 'withclaude', 'doing', 'later', 'hold', 'done'];
+
+/** The area list: the owner's `areas` (non-empty strings, repeats dropped) or the default list. */
+function pqAreaList(areas) {
+  var out = [];
+  if (Array.isArray(areas)) {
+    for (var i = 0; i < areas.length; i += 1) {
+      var a = typeof areas[i] === 'string' ? areas[i].replace(/^\s+|\s+$/g, '') : '';
+      if (a && out.indexOf(a) < 0) out.push(a);
+    }
+  }
+  return out.length ? out : PQ_DEFAULT_AREAS.slice();
+}
+/**
+ * The themes as { name, area, sim } in the order given. A string is a theme named like its area; an object may name the area and
+ * whether it changes the simulation. With no `themes` there is one theme per area. An area that is not on the list reads as ''.
+ */
+function pqThemeList(themes, areas) {
+  var out = [];
+  var i;
+  if (Array.isArray(themes) && themes.length) {
+    for (i = 0; i < themes.length; i += 1) {
+      var t = themes[i];
+      var name = typeof t === 'string' ? t : t && typeof t.name === 'string' ? t.name : '';
+      if (!name) continue;
+      var area = typeof t === 'string' ? name : String(t.area || '');
+      out.push({ name: name, area: areas.indexOf(area) >= 0 ? area : '', sim: !!(t && t.sim === true) });
+    }
+  }
+  if (!out.length) for (i = 0; i < areas.length; i += 1) out.push({ name: areas[i], area: areas[i], sim: false });
+  return out;
+}
+/** What packing needs from the project: the area list and the themes. Read from opts.areas and opts.themes, never from globals. */
+function pqSetup(opts) {
+  var areas = pqAreaList(opts && opts.areas);
+  return { areas: areas, themes: pqThemeList(opts && opts.themes, areas) };
+}
+/** The theme a card names, or null. */
+function pqThemeOf(card, setup) {
+  for (var i = 0; i < setup.themes.length; i += 1) if (setup.themes[i].name === card.theme) return setup.themes[i];
+  return null;
+}
+/** The label for an area in the queue: the first theme that maps to it, else the area's own name. */
+function pqAreaLabel(area, setup) {
+  for (var i = 0; i < setup.themes.length; i += 1) if (setup.themes[i].area === area) return setup.themes[i].name;
+  return area;
+}
+
+function pqIdNum(id) {
+  var m = /(\d+)/.exec(String(id || ''));
+  return m ? Number(m[1]) : 0;
+}
+function pqKey(id) {
+  return '$' + String(id);
+}
+function pqList(x) {
+  return Array.isArray(x) ? x : [];
+}
+function pqHasTag(card, tag) {
+  var tags = pqList(card.tags);
+  for (var i = 0; i < tags.length; i += 1) if (String(tags[i]).toLowerCase() === tag) return true;
+  return false;
+}
+function pqSession(card) {
+  var w = card.claimedBy || card.who || '';
+  return /^session_/.test(String(w));
+}
+/** The page's lane() rule: the section as written, the old names read as the new lanes, an unknown section as In progress. */
+function pqLane(card) {
+  var s = String(card.section || '');
+  if (s === 'now') return pqSession(card) ? 'doing' : 'needs-you';
+  if (s === 'running' || s === 'waiting') return 'doing';
+  return PQ_LANES.indexOf(s) >= 0 ? s : 'doing';
+}
+/** The page's withClaude() rule: the owner has answered and no board session has picked the answer up yet. */
+function pqWithClaude(card, boardSessionAt) {
+  var lane = pqLane(card);
+  if (lane === 'done' || lane === 'hold') return false;
+  var r = card.response;
+  if (r && typeof r === 'object' && r.verb && Number(r.at) > 0 && (r.verb === 'accept' || r.verb === 'rework')) {
+    var recorded = !!card.recorded && Number(card.recordedAt) >= Number(r.at);
+    if (Number(r.at) > boardSessionAt && !recorded) return true;
+  }
+  return !!card.answer;
+}
+/** 'high', 'medium' or 'low': the field, or the old true value and the two tags for high; nothing at all reads as medium. */
+function pqLevel(card) {
+  var p = card.priority;
+  if (p === true || pqHasTag(card, '#priority') || pqHasTag(card, '#critical-path')) return 'high';
+  if (typeof p === 'string' && PQ_LEVELS.indexOf(p.toLowerCase()) >= 0) return p.toLowerCase();
+  return 'medium';
+}
+function pqRankOf(level) {
+  return PQ_LEVELS.indexOf(level);
+}
+/** Mapped: the area is on the area list (pqAreaList of meta/project.areas) and the card says whether it changes the simulation core. */
+function packMapped(card, areas) {
+  return pqAreaList(areas).indexOf(card.area) >= 0 && typeof card.sim === 'boolean';
+}
+/** Red-tier, human-only, playtest and similar cards are never bundled. */
+function pqNeverBundled(card) {
+  if (card.redTier) return true;
+  if (PQ_NOT_PACKABLE_KINDS.indexOf(String(card.kind || '').toLowerCase()) >= 0) return true;
+  return pqHasTag(card, '#human-only');
+}
+/** A card the queue may pack: in the Queue, nobody has claimed it, it is not waiting on the owner, and it is not one of the never-bundled kinds. */
+function packPackable(card) {
+  return pqLane(card) === 'later' && !card.claimedBy && !card.blockedBySam && !pqNeverBundled(card);
+}
+function pqDoneTime(card) {
+  if (typeof card.doneAt === 'number' && card.doneAt > 0) return card.doneAt;
+  var t = typeof card.doneDate === 'string' ? Date.parse(card.doneDate) : NaN;
+  return isNaN(t) ? 0 : t;
+}
+/** Oldest first; a card with no created date goes last. */
+function pqCreatedCmp(a, b) {
+  var x = typeof a === 'string' && a ? a : '';
+  var y = typeof b === 'string' && b ? b : '';
+  if (x === y) return 0;
+  if (x === '') return 1;
+  if (y === '') return -1;
+  return x < y ? -1 : 1;
+}
+function pqAreaOf(card, setup) {
+  if (setup.areas.indexOf(card.area) >= 0) return card.area;
+  var t = pqThemeOf(card, setup);
+  return t ? t.area : '';
+}
+
+/**
+ * Sorts every open card into its phase and packs the queue. Returns { queue, phases }: `queue` is the shape packQueue returns,
+ * `phases` holds the card ids of each phase (needs, unmapped, queued, waiting, building, merging, live, hold), in id order.
+ */
+function packAll(cards, opts) {
+  var setup = pqSetup(opts);
+  var now = Number(opts && opts.now);
+  if (isNaN(now)) now = 0;
+  var n = Math.floor(Number(opts && opts.n));
+  if (isNaN(n) || n < 0) n = 3;
+  var sessionAt = Number(opts && opts.boardSessionAt) || 0;
+  var phases = { needs: [], unmapped: [], queued: [], waiting: [], building: [], merging: [], live: [], hold: [] };
+  var byId = {};
+  var all = [];
+  var i;
+  var j;
+  for (i = 0; i < cards.length; i += 1) {
+    if (!cards[i] || cards[i].id === undefined) continue;
+    byId[pqKey(cards[i].id)] = cards[i];
+    all.push(cards[i]);
+  }
+  all.sort(function (a, b) {
+    return pqIdNum(a.id) - pqIdNum(b.id) || (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
+  });
+  function isOpen(c) {
+    return pqLane(c) !== 'done';
+  }
+
+  // Phase of every card that is not a candidate for packing, and the live leads' areas.
+  var contenders = [];
+  var leadAreas = {};
+  for (i = 0; i < all.length; i += 1) {
+    var c = all[i];
+    var lane = pqLane(c);
+    if (lane === 'done') {
+      var at = pqDoneTime(c);
+      if (at > 0 && now - at <= PQ_LIVE_DAYS * 86400000) phases.live.push(c.id);
+      continue;
+    }
+    if (lane === 'hold') phases.hold.push(c.id);
+    else if (lane === 'needs-you' || lane === 'withclaude' || pqWithClaude(c, sessionAt)) phases.needs.push(c.id);
+    else if (lane === 'doing' && c.mergeQueue) phases.merging.push(c.id);
+    else if (lane === 'doing' || c.claimedBy) phases.building.push(c.id);
+    else if (c.blockedBySam) phases.needs.push(c.id);
+    else if (!packPackable(c)) phases.waiting.push(c.id);
+    else contenders.push(c);
+    if (c.claimedBy || (lane === 'doing' && pqSession(c))) {
+      var la = pqAreaOf(c, setup);
+      if (la) leadAreas[la] = true;
+    }
+  }
+
+  // Effective priority: the card's own, or the best of any contender waiting on it, passed down chains until nothing changes.
+  var eff = {};
+  for (i = 0; i < all.length; i += 1) eff[pqKey(all[i].id)] = pqRankOf(pqLevel(all[i]));
+  var changed = true;
+  while (changed) {
+    changed = false;
+    for (i = 0; i < contenders.length; i += 1) {
+      var w = contenders[i];
+      var bl = pqList(w.blockedBy);
+      for (j = 0; j < bl.length; j += 1) {
+        var bk = pqKey(bl[j]);
+        if (byId[bk] === undefined || bk === pqKey(w.id)) continue;
+        if (eff[pqKey(w.id)] < eff[bk]) {
+          eff[bk] = eff[pqKey(w.id)];
+          changed = true;
+        }
+      }
+    }
+  }
+
+  // Candidates: mapped cards, and unmapped cards whose effective priority is High (packed by their theme's area).
+  var cand = {};
+  var order = [];
+  for (i = 0; i < contenders.length; i += 1) {
+    var cc = contenders[i];
+    var e = eff[pqKey(cc.id)];
+    var area;
+    var sim;
+    if (packMapped(cc, setup.areas)) {
+      area = cc.area;
+      sim = cc.sim;
+    } else if (e === 0) {
+      var themed = pqThemeOf(cc, setup);
+      area = setup.areas.indexOf(cc.area) >= 0 ? cc.area : themed && themed.area ? themed.area : setup.areas[0];
+      sim = typeof cc.sim === 'boolean' ? cc.sim : themed ? themed.sim : false;
+    } else {
+      phases.unmapped.push(cc.id);
+      continue;
+    }
+    cand[pqKey(cc.id)] = { card: cc, area: area, sim: sim, key: area + (sim ? '-sim' : ''), rank: e, ok: null };
+    order.push(cc);
+  }
+  // A card is packed when each open blocker is a candidate in its own cluster that is packed too; otherwise it waits.
+  function openBlockers(c) {
+    var out = [];
+    var bl = pqList(c.blockedBy);
+    for (var k = 0; k < bl.length; k += 1) {
+      var b = byId[pqKey(bl[k])];
+      if (b !== undefined && isOpen(b) && pqKey(b.id) !== pqKey(c.id)) out.push(b);
+    }
+    return out;
+  }
+  var visiting = {};
+  function packed(c) {
+    var k = pqKey(c.id);
+    var me = cand[k];
+    if (me.ok !== null) return me.ok;
+    if (visiting[k]) return false;
+    visiting[k] = true;
+    var ok = true;
+    var bs = openBlockers(c);
+    for (var x = 0; x < bs.length && ok; x += 1) {
+      var other = cand[pqKey(bs[x].id)];
+      if (other === undefined || other.key !== me.key || !packed(bs[x])) ok = false;
+    }
+    visiting[k] = false;
+    me.ok = ok;
+    return ok;
+  }
+  var waitingIds = {};
+  var clusters = {};
+  var clusterKeys = [];
+  for (i = 0; i < order.length; i += 1) {
+    var oc = order[i];
+    var info = cand[pqKey(oc.id)];
+    if (!packed(oc)) {
+      phases.waiting.push(oc.id);
+      waitingIds[pqKey(oc.id)] = true;
+      continue;
+    }
+    if (clusters[info.key] === undefined) {
+      clusters[info.key] = [];
+      clusterKeys.push(info.key);
+    }
+    clusters[info.key].push(info);
+  }
+  clusterKeys.sort();
+
+  function cardCmp(a, b) {
+    return (
+      a.rank - b.rank ||
+      (b.card.addedBy === 'sam' ? 1 : 0) - (a.card.addedBy === 'sam' ? 1 : 0) ||
+      pqCreatedCmp(a.card.created, b.card.created) ||
+      pqIdNum(a.card.id) - pqIdNum(b.card.id)
+    );
+  }
+
+  // Sort each cluster, put every card after the cards in the cluster it waits on, and cut bundles.
+  var bundles = [];
+  for (i = 0; i < clusterKeys.length; i += 1) {
+    var key = clusterKeys[i];
+    var members = clusters[key].slice().sort(cardCmp);
+    var placed = {};
+    var line = [];
+    var place = function (m, trail) {
+      var mk = pqKey(m.card.id);
+      if (placed[mk] || trail[mk]) return;
+      trail[mk] = true;
+      var deps = openBlockers(m.card);
+      var inCluster = [];
+      for (var d = 0; d < deps.length; d += 1) {
+        var dep = cand[pqKey(deps[d].id)];
+        if (dep !== undefined && dep.key === key) inCluster.push(dep);
+      }
+      inCluster.sort(cardCmp);
+      for (var d2 = 0; d2 < inCluster.length; d2 += 1) place(inCluster[d2], trail);
+      placed[mk] = true;
+      line.push(m);
+    };
+    for (j = 0; j < members.length; j += 1) place(members[j], {});
+    var current = [];
+    var cuts = [];
+    for (j = 0; j < line.length; j += 1) {
+      var m2 = line[j];
+      if (String(m2.card.size || '').toLowerCase() === 'l') {
+        if (current.length) cuts.push(current);
+        cuts.push([m2]);
+        current = [];
+      } else {
+        if (current.length >= PQ_CAP) {
+          cuts.push(current);
+          current = [];
+        }
+        current.push(m2);
+      }
+    }
+    if (current.length) cuts.push(current);
+    for (j = 0; j < cuts.length; j += 1) bundles.push({ key: key, within: j, members: cuts[j] });
+  }
+
+  // Describe each bundle.
+  for (i = 0; i < bundles.length; i += 1) {
+    var b0 = bundles[i];
+    var top = 2;
+    var strong = 0;
+    var oldest = '';
+    var ids = [];
+    for (j = 0; j < b0.members.length; j += 1) {
+      var mm = b0.members[j];
+      ids.push(mm.card.id);
+      if (mm.rank < top) top = mm.rank;
+      if (mm.rank <= 1) strong += 1;
+      if (pqCreatedCmp(mm.card.created, oldest) < 0 || oldest === '') {
+        if (typeof mm.card.created === 'string' && mm.card.created) oldest = mm.card.created;
+      }
+    }
+    b0.area = b0.members[0].area;
+    b0.sim = b0.members[0].sim;
+    b0.topRank = top;
+    b0.strong = strong;
+    b0.oldest = oldest;
+    b0.ids = ids;
+    b0.firstNum = pqIdNum(ids[0]);
+  }
+  bundles.sort(function (a, b) {
+    return (
+      a.topRank - b.topRank ||
+      b.strong - a.strong ||
+      pqCreatedCmp(a.oldest, b.oldest) ||
+      (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) ||
+      a.firstNum - b.firstNum
+    );
+  });
+  // Bundles of one cluster keep their order inside the cluster (a card's blocker is never in a later bundle than the card).
+  var slots = {};
+  for (i = 0; i < bundles.length; i += 1) {
+    if (slots[bundles[i].key] === undefined) slots[bundles[i].key] = [];
+    slots[bundles[i].key].push(i);
+  }
+  var sorted = bundles.slice();
+  for (i = 0; i < clusterKeys.length; i += 1) {
+    var own = [];
+    for (j = 0; j < bundles.length; j += 1) if (bundles[j].key === clusterKeys[i]) own.push(bundles[j]);
+    own.sort(function (a, b) {
+      return a.within - b.within;
+    });
+    for (j = 0; j < own.length; j += 1) sorted[slots[clusterKeys[i]][j]] = own[j];
+  }
+
+  // Mark starts: the first n whose area has no live lead and was not taken earlier in this walk.
+  var taken = {};
+  var marked = 0;
+  var out = [];
+  for (i = 0; i < sorted.length; i += 1) {
+    var sb = sorted[i];
+    var start;
+    if (leadAreas[sb.area] || taken[sb.area]) start = 'busy';
+    else if (marked < n) {
+      start = 'next';
+      taken[sb.area] = true;
+      marked += 1;
+    } else start = 'queued';
+    var inBundle = {};
+    for (j = 0; j < sb.ids.length; j += 1) inBundle[pqKey(sb.ids[j])] = true;
+    var unlocks = 0;
+    for (j = 0; j < contenders.length; j += 1) {
+      var wc = contenders[j];
+      if (!waitingIds[pqKey(wc.id)]) continue;
+      var wb = pqList(wc.blockedBy);
+      for (var q = 0; q < wb.length; q += 1) {
+        if (inBundle[pqKey(wb[q])]) {
+          unlocks += 1;
+          break;
+        }
+      }
+    }
+    for (j = 0; j < sb.ids.length; j += 1) phases.queued.push(sb.ids[j]);
+    out.push({
+      place: i + 1,
+      key: sb.key,
+      area: sb.area,
+      sim: sb.sim,
+      theme: pqAreaLabel(sb.area, setup),
+      top: PQ_LEVELS[sb.topRank],
+      ids: sb.ids,
+      start: start,
+      unlocks: unlocks
+    });
+  }
+  var sortIds = function (list) {
+    list.sort(function (a, b) {
+      return pqIdNum(a) - pqIdNum(b) || (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0);
+    });
+  };
+  var names = ['needs', 'unmapped', 'queued', 'waiting', 'building', 'merging', 'live', 'hold'];
+  for (i = 0; i < names.length; i += 1) if (names[i] !== 'queued') sortIds(phases[names[i]]);
+  var counts = {};
+  for (i = 0; i < names.length; i += 1) counts[names[i]] = phases[names[i]].length;
+  return { queue: { bundles: out, counts: counts, n: n }, phases: phases };
+}
+
+/** The queue alone: { bundles, counts, n }. `cards` are every card (any section); opts is { n, now }. */
+function packQueue(cards, opts) {
+  return packAll(cards, opts).queue;
+}
+
+/** A short text hash of the bundles, counts and n (n is in it so a saved queue never keeps an old n), to tell whether a saved queue has changed (not a security hash). */
+function packSig(queue) {
+  var text = JSON.stringify({ bundles: queue.bundles, counts: queue.counts, n: queue.n });
+  var h = 5381;
+  for (var i = 0; i < text.length; i += 1) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+  return h.toString(36) + '-' + text.length;
+}
+// END packQueue
+
+  // ---- v4.5: the overview and the bundle queue  ----
+  // The packing is packQueue above (the tool tools/boardQueue.mjs runs that same text from this file). This page packs on open and on every
+  // card change and saves the result to meta/queue, but only when it differs from what is already saved.
+  function queueN(){var v=Math.floor(Number(S.meta&&S.meta.queueN));return v>=1&&v<=8?v:3}
+  function packOpts(){var m=S.meta||{};return{n:queueN(),now:Date.now(),boardSessionAt:Number(m.boardSessionAt)||0,areas:m.areas,themes:m.themes}}
+  // The Theme choices in Add a task come from meta/project.themes (default: one per area). Rebuilt when meta changes; the chosen one is kept.
+  function fillThemes(){var sel=$("addTheme");if(!sel)return;var st=pqSetup(packOpts()),key=st.themes.map(function(x){return x.name}).join("|");if(sel.getAttribute("data-key")===key)return;var cur=sel.value;sel.setAttribute("data-key",key);while(sel.options.length>1)sel.remove(1);st.themes.forEach(function(x){var o=el("option",null,x.name);o.value=x.name;sel.appendChild(o)});sel.value=cur}
+  function currentPack(){return packAll(S.items,packOpts())}
+  function scheduleQueue(){if(S.q.timer)clearTimeout(S.q.timer);S.q.timer=setTimeout(saveQueue,2000)}
+  async function saveQueue(){
+    S.q.timer=0;
+    if(!S.db||!S.canWrite||!S.itemsFresh||!S.metaFresh||!S.q.loaded)return;
+    if(S.arch.running){scheduleQueue();return}
+    var pk=currentPack().queue,sig=packSig(pk);
+    if(sig===S.q.sig)return;
+    var was=S.q.sig;S.q.sig=sig;
+    var ok=await write(S.db.doc("meta/queue"),{packedAt:Date.now(),n:pk.n,bundles:pk.bundles,counts:pk.counts,sig:sig},false);
+    if(!ok&&S.q.sig===sig)S.q.sig=was;
+  }
+  // The cards waiting on this one: Queue cards that nobody has claimed and that still have an open blocker.
+  function waiters(it){return S.items.filter(function(o){return lane(o)==="later"&&!o.claimedBy&&Array.isArray(o.blockedBy)&&o.blockedBy.indexOf(it.id)>=0&&isBlocked(o)}).length}
+  // v4.6: a row in Queue, Moving or Shipped is Claude's work, so it shows only the id, title, priority and a short tag. Tapping it opens
+  // the full card (every control) in its place; tapping the title again closes it.
+  function openCard(id){
+    var it=byId(id);if(!it)return;
+    S.open=id;render();
+    var c=document.getElementById("item-"+id);if(c)c.scrollIntoView({behavior:"smooth",block:"start"});
+  }
+  // tab id, name, parts [key, name]. A tab with no parts shows no parts row.
+  var OV_TABS=[["you","You",[["donow","Do now"],["blocking","Blocking Claude"],["sent","Sent to Claude"]]],["queue","Queue",[["queued","Queued"],["unmapped","Not mapped"],["waiting","Waiting"],["hold","On hold"]]],["moving","Moving",[["building","Building"],["merging","Merging"]]],["shipped","Shipped",[]],["add","+ Add",[]]];
+  var PART_NOTE={
+    donow:"Cards that need you and hold nothing else up.",
+    blocking:"Your answer on these unlocks other cards, or Claude is waiting on you for them.",
+    sent:"You answered these. The next board session you start picks them up. Undo takes one back.",
+    unmapped:"Not packed until a board session gives each an area and a size. A High card is packed by its theme meanwhile.",
+    waiting:"Waiting on a card in another area or one being built. It joins the queue when that card is done.",
+    hold:"Parked by you. Nothing starts these until you press Revive on a card, which moves it to the Queue.",
+    building:"A session is working on these.",
+    merging:"Built and green. They go in with the next merge session."
+  };
+  var START_TEXT={next:"Starts next",busy:"Skipped: area lead busy",queued:"Queued"};
+  function levelClass(it){var v=level(it);return v==="high"?"hi":v==="low"?"lo":""}
+  function cardRow(it,tag){
+    if(S.open===it.id){var ul=el("ul");ul.appendChild(itemNode(it));return ul}
+    var b=el("button","qc");b.type="button";b.setAttribute("data-id",it.id);
+    b.appendChild(el("span","id",it.id));b.appendChild(el("span","ct",it.title||"(untitled)"));
+    if(level(it)==="high")b.appendChild(el("span","badge pri","High"));else if(level(it)==="low")b.appendChild(el("span","badge low","Low"));
+    if(tag)b.appendChild(el("span","tag",tag));
+    b.addEventListener("click",function(){openCard(it.id)});
+    return b;
+  }
+  function cardList(ids,sorter,tagOf){
+    var its=ids.map(byId).filter(Boolean).sort(sorter||byOrder),box=el("div","qclist");
+    if(!its.length){box.appendChild(el("p","empty","Nothing here."));return box}
+    its.slice(0,40).forEach(function(i){box.appendChild(cardRow(i,tagOf?tagOf(i):""))});
+    if(its.length>40)box.appendChild(el("p","ovnote","and "+(its.length-40)+" more."));
+    return box;
+  }
+  function setQueueN(v){if(v<1||v>8||!S.canWrite||!S.db)return;write(S.db.doc("meta/project"),{queueN:v},true)}
+  function nControl(){
+    var n=queueN(),w=el("div","nctl"),can=S.canWrite&&!!S.db;
+    w.appendChild(el("b",null,"Leads to start"));
+    var m=el("button",null,"−");m.type="button";m.setAttribute("aria-label","Fewer leads");m.disabled=!can||n<=1;m.addEventListener("click",function(){setQueueN(n-1)});w.appendChild(m);
+    var v=el("span","nval",String(n));v.setAttribute("aria-live","polite");w.appendChild(v);
+    var p=el("button",null,"+");p.type="button";p.setAttribute("aria-label","More leads");p.disabled=!can||n>=8;p.addEventListener("click",function(){setQueueN(n+1)});w.appendChild(p);
+    var cost=Number(S.meta&&S.meta.leadCost);
+    if(cost>0)w.appendChild(el("small",null,"~$"+(cost*n)+" for "+n+" "+(n===1?"lead":"leads")));
+    return w;
+  }
+  function bundleNode(b){
+    var open=S.ov.bundle===b.ids[0],box=el("div","bun"+(b.start==="next"?" go":""));
+    var h=el("button","bhead");h.type="button";h.setAttribute("aria-expanded",open?"true":"false");
+    var l1=el("span","l1");l1.appendChild(el("span","place",String(b.place)));l1.appendChild(el("span","theme",b.theme));
+    if(b.top==="high")l1.appendChild(el("span","badge pri","High"));
+    l1.appendChild(el("span","cnt",b.ids.length+(b.ids.length===1?" card":" cards")));h.appendChild(l1);
+    var strip=el("span","strip");b.ids.forEach(function(id){var c=byId(id);strip.appendChild(el("i",c?levelClass(c):""))});h.appendChild(strip);
+    var l3=el("span","l3");l3.appendChild(el("span","st"+(b.start==="next"?" go":""),START_TEXT[b.start]||b.start));l3.appendChild(el("span",null,b.key));
+    if(b.unlocks>0)l3.appendChild(el("span","unl","unlocks "+b.unlocks));h.appendChild(l3);
+    h.addEventListener("click",function(){S.ov.bundle=open?null:b.ids[0];render()});
+    box.appendChild(h);
+    if(open){var cs=el("div","bcards");b.ids.map(byId).filter(Boolean).forEach(function(c){cs.appendChild(cardRow(c,""))});box.appendChild(cs)}
+    return box;
+  }
+  // The You tab's three parts. needs is the page's own list of cards that wait on the owner (the packing's needs phase).
+  // Sent to Claude: he has answered and a board session has not picked it up (withClaude). Blocking Claude: the rest whose answer
+  // unlocks other open cards, or that are marked blockedBySam. Do now: the rest.
+  function youSplit(needs){
+    var out={donow:[],blocking:[],sent:[]};
+    needs.forEach(function(id){
+      var it=byId(id);if(!it)return;
+      if(withClaude(it))out.sent.push(id);
+      else if(onSam(it)||unblocks(it)>0)out.blocking.push(id);
+      else out.donow.push(id);
+    });
+    return out;
+  }
+  function byUnlocks(a,b){return(unblocks(b)-unblocks(a))||sortNeeds(a,b)}
+  function youList(ids,sorter){
+    var its=ids.map(byId).filter(Boolean).sort(sorter),box=el("div");
+    if(!its.length){box.appendChild(el("p","empty","Nothing here."));return box}
+    var ul=el("ul");its.forEach(function(i){ul.appendChild(itemNode(i))});box.appendChild(ul);
+    return box;
+  }
+  function tagOfMoving(it){return lane(it)==="doing"&&it.mergeQueue?"Merging":"Building"}
+  function tagOfWaiting(it){var b=blockers(it);return b.length?"Waits for "+b[0]:""}
+  function tagOfShipped(it){return it.doneDate?fmt(it.doneDate):""}
+  function setFoot(k){S.ov.foot=S.ov.foot===k?"":k;render()}
+  function shippedFoot(){
+    var box=el("div","foot");
+    [["archive","Archive (finished cards)"],["log","Session log"],["about","About this board"]].forEach(function(f){
+      var b=el("button",null,f[1]);b.type="button";b.setAttribute("aria-expanded",S.ov.foot===f[0]?"true":"false");
+      b.addEventListener("click",function(){setFoot(f[0])});box.appendChild(b);
+      if(S.ov.foot!==f[0])return;
+      var p=el("div","footpanel");
+      if(f[0]==="archive"){if(S.db)p.appendChild(archiveBlock());else p.appendChild(el("p","empty","The archive needs the board to be open in claude.ai."))}
+      else if(f[0]==="log"){
+        var lg=el("ul","log");
+        S.log.slice().sort(function(x,y){return(y.ts||0)-(x.ts||0)}).slice(0,40).forEach(function(l){var li=el("li");li.appendChild(el("time",null,fmt(l.date)));li.appendChild(document.createTextNode((l.source==="claude"?"Claude: ":"")+l.text));lg.appendChild(li)});
+        if(!lg.childNodes.length)p.appendChild(el("p","empty","Nothing logged yet."));else p.appendChild(lg);
+      }else{var ab=el("div","sec-note");ab.textContent=$("aboutText").textContent;p.appendChild(ab)}
+      box.appendChild(p);
+    });
+    return box;
+  }
+  function renderOverview(){
+    var box=$("overview"),bar=$("tabbar"),dock=$("dock"),row=$("partsRow"),content=$("content"),form=$("addForm");
+    if(!S.itemsLoaded){box.hidden=true;dock.hidden=true;form.hidden=true;return}
+    var pk=currentPack(),c=pk.queue.counts,ph=pk.phases,yp=youSplit(ph.needs);
+    var you=c.needs,queue=c.unmapped+c.queued+c.waiting+c.hold,moving=c.building+c.merging,shipped=c.live,open=you+queue+moving;
+    var waitsOnYou=yp.donow.length+yp.blocking.length>0;
+    var tab=S.ov.tab||(waitsOnYou?"you":"queue"),def=OV_TABS.filter(function(t){return t[0]===tab})[0]||OV_TABS[0];
+    tab=def[0];
+    function count(key){return key in yp?yp[key].length:c[key]}
+    var pill=def[2].filter(function(p){return p[0]===S.ov.pill})[0]||(tab==="you"?(def[2].filter(function(p){return count(p[0])>0})[0]||def[2][0]):def[2][0]);
+    box.hidden=false;dock.hidden=false;box.textContent="";bar.textContent="";content.textContent="";row.textContent="";
+    var band=el("div","band");
+    band.appendChild(el("div","bt","Where the "+num(open)+" open "+(open===1?"card is":"cards are")));
+    var cnt=[["you","You",you],["queue","Queue",queue],["moving","Moving",moving],["shipped","Shipped",shipped]];
+    var bt=el("div","bar");bt.setAttribute("role","img");bt.setAttribute("aria-label",cnt.map(function(p){return p[1]+" "+p[2]}).join(", "));
+    cnt.forEach(function(p){if(!p[2])return;var s=el("span","c-"+p[0]);s.style.flex=p[2]+" 1 0";bt.appendChild(s)});
+    band.appendChild(bt);
+    var nums=el("div","nums");
+    cnt.forEach(function(p){var d=el("div");d.appendChild(el("b",null,num(p[2])));var s=el("span");s.appendChild(el("i","c-"+p[0]));s.appendChild(document.createTextNode(p[1]));d.appendChild(s);nums.appendChild(d)});
+    band.appendChild(nums);box.appendChild(band);
+    // The parts row: only on a tab that has parts.
+    row.hidden=!def[2].length;row.setAttribute("aria-label","Parts of "+def[1]);
+    def[2].forEach(function(p){var b=el("button",null,p[1]+" "+count(p[0]));b.type="button";b.setAttribute("aria-pressed",p===pill?"true":"false");b.addEventListener("click",function(){S.ov.tab=tab;S.ov.pill=p[0];render()});row.appendChild(b)});
+    // The tabs: names only; a red dot on You when something waits on you and You is not the open tab.
+    OV_TABS.forEach(function(t){
+      var b=el("button",null,t[1]);b.type="button";b.setAttribute("aria-pressed",t[0]===tab?"true":"false");
+      if(t[0]==="you"&&tab!=="you"&&waitsOnYou){b.appendChild(el("span","dot"));b.setAttribute("aria-label","You, something waits on you")}
+      b.addEventListener("click",function(){S.ov.tab=t[0];S.ov.pill="";S.ov.foot="";$("addDone").textContent="";render()});bar.appendChild(b);
+    });
+    form.hidden=!(tab==="add"&&S.canWrite&&S.db);
+    if(tab==="add"){if(!(S.canWrite&&S.db))content.appendChild(el("p","empty","This list is read-only for you."));return}
+    var key=pill?pill[0]:"";
+    if(PART_NOTE[key])content.appendChild(el("p","ovnote",PART_NOTE[key]));
+    if(tab==="you")content.appendChild(youList(yp[key],key==="blocking"?byUnlocks:sortNeeds));
+    else if(key==="queued"){
+      content.appendChild(nControl());
+      var bs=pk.queue.bundles;
+      if(!bs.length)content.appendChild(el("p","empty","No bundles yet. A card is packed once it has an area and a size, or when it is High."));
+      bs.forEach(function(b){content.appendChild(bundleNode(b))});
+      if(bs.length)content.appendChild(el("p","ovnote","Tap a bundle for its cards. Bars show each card's priority: amber High, teal Medium, grey Low."));
+    }else if(tab==="shipped"){
+      content.appendChild(el("p","ovnote","Live in the last 7 days."));
+      content.appendChild(cardList(ph.live,function(a,b){return(+b.doneAt||0)-(+a.doneAt||0)||byDone(a,b)},tagOfShipped));
+      content.appendChild(shippedFoot());
+    }else content.appendChild(cardList(ph[key],null,tab==="moving"?tagOfMoving:key==="waiting"?tagOfWaiting:null));
+  }
+
+  // ---- v4.4: the archive ----
+  // A finished card whose work is done moves from items to archive/<id> each time the board is opened. The planner and the
+  // mover above are the same text as in tools/boardArchive.mjs (tools/boardPage.test.mjs fails if they differ by one byte).
+  function num(n){return Number(n).toLocaleString("en-GB")}
+  // Draws at most once per ms, however many snapshots arrive meanwhile: a run deletes a card at a time, and each delete is a snapshot.
+  function scheduleRender(ms){if(S.rt)return;S.rt=setTimeout(function(){S.rt=0;render()},ms)}
+  // The noun follows the count it sits next to: "1 finished card", "20 finished cards".
+  // BEGIN cardWord
+  function cardWord(n){return Number(n)===1?"card":"cards"}
+  // END cardWord
+  function archText(){
+    var a=S.arch;
+    if(a.running)return"Tidying: moved "+num(a.moved)+" of "+num(a.total)+" finished "+cardWord(a.total)+" to the archive.";
+    if(!a.ended)return"";
+    if(a.stopped)return"Tidying paused after "+num(a.moved)+" of "+num(a.total)+" ("+a.stopped+"). It carries on the next time you open the board.";
+    if(a.moved)return"Moved "+num(a.moved)+" finished "+cardWord(a.moved)+" to the archive. Nothing was deleted.";
+    return"";
+  }
+  function showArch(){var n=$("archStatus"),t=archText();n.textContent=t;n.hidden=!t}
+  // The mover's store: raw refs, so a refused write comes back as a rejection with its code (the page's write() would swallow it).
+  function archiveStore(){
+    return{
+      getItem:function(id){return S.db.doc("items/"+id).get().then(function(snap){return snap.exists?snap.data():null})},
+      getArchived:function(id){return S.db.doc("archive/"+id).get().then(function(snap){return snap.exists?snap.data():null})},
+      setArchived:function(id,data){return S.db.doc("archive/"+id).set(data)},
+      deleteItem:function(id){return S.db.doc("items/"+id).delete()},
+      bumpHighest:function(n){
+        if(idNum(S.meta&&S.meta.highestId)>=n)return Promise.resolve(true);
+        return S.db.doc("meta/project").update({highestId:"T"+String(n).padStart(2,"0")}).then(function(){return true},function(){return false});
+      }
+    };
+  }
+  // A snapshot the store confirmed: metadata.fromCache is false, or the runtime gives snapshots no metadata at all (the published
+  // page is pinned to an older runtime contract, and a page that waited for metadata there would never archive and say nothing).
+  // That is safe: the mover reads each card again from the store with get and skips it unless it equals the copy the plan was made from.
+  // A snapshot that says fromCache is true is never fresh.
+  // BEGIN isFresh
+  function isFresh(snap){
+    if(!snap)return false;
+    if(!snap.metadata)return true;
+    return snap.metadata.fromCache===false;
+  }
+  // END isFresh
+  // Once per page load, when the items and the meta document have both been confirmed by the store (a cached copy is never planned from).
+  function maybeStartArchive(){
+    if(S.archStarted||!S.itemsFresh||!S.metaFresh)return;
+    S.archStarted=true;startArchive();
+  }
+  function startArchive(){
+    if(!S.db||!S.canWrite||(S.meta&&S.meta.archiveOff===true))return;
+    var plan=planArchive(S.items,{boardSessionAt:S.meta&&S.meta.boardSessionAt});
+    if(!plan.move.length)return;
+    var have={},expected={};
+    S.items.forEach(function(i){have[i.id]=i});
+    plan.move.forEach(function(id){expected[id]=have[id]});
+    S.arch={running:true,moved:0,total:plan.move.length,stopped:"",ended:false};
+    showArch();
+    runArchive(archiveStore(),plan.move,expected,{
+      now:Date.now,
+      wait:function(ms){return new Promise(function(r){setTimeout(r,ms)})},
+      pauseMs:150,
+      onProgress:function(st){S.arch.moved=st.moved;S.arch.total=st.total;showArch()}
+    }).then(function(res){
+      S.arch={running:false,moved:res.moved.length,total:plan.move.length,stopped:res.stopped,ended:true};
+      showArch();
+      if(res.moved.length)logLine("Archived "+res.moved.length+" finished "+cardWord(res.moved.length)+" whose work is done"+(res.stopped?"; paused: "+res.stopped:""));
+      if(S.rt){clearTimeout(S.rt);S.rt=0}
+      render();
+    });
+  }
+
+  // A card id that is not on the board: ask archive/<id> once per page load and keep the answer. Returns the card, or undefined while unknown or not found.
+  function archived(id){
+    var c=S.archCache[id];
+    if(c)return c;
+    if(c===null||!S.db||!S.itemsFresh||S.archAsked[id])return undefined;
+    S.archAsked[id]=true;
+    S.db.doc("archive/"+id).get().then(function(d){
+      S.archCache[id]=d&&d.exists?Object.assign({id:id},d.data()):null;
+      if(S.archCache[id])scheduleRender(50);
+    },function(){});
+    return undefined;
+  }
+
+  // Raise meta/project.highestId to at least n, so a new card never reuses an id that has left items.
+  function bumpHighest(n){
+    if(!S.meta||idNum(S.meta.highestId)>=n)return Promise.resolve(true);
+    return write(S.db.doc("meta/project"),{highestId:"T"+String(n).padStart(2,"0")},true);
+  }
+
+  // Show archived: the archive's cards, newest first, 150 more each press, under the Done lane, read-only. The db has no cursor,
+  // but a where on the ordered field is one: the first press asks for the newest 150; each later press asks for archivedAt <= the
+  // smallest one listed so far (S.listCursor, which never rises, even when Restore takes a card off the list) and appends the
+  // cards not already listed. It is <=, not <, because a board session's batch (up to 50 cards) shares one archivedAt, and a
+  // press that ended in the middle of such a batch must still reach the rest of it. The list is complete when a press returns
+  // fewer than 150 documents, or adds no new card.
+  async function showArchived(){
+    if(S.listBusy||!S.db)return;
+    S.listBusy=true;S.listOn=true;S.listMsg="";render();
+    var PAGE_SIZE=150;
+    try{
+      var q=S.db.collection("archive");
+      if(S.listCursor!==null)q=q.where("archivedAt","<=",S.listCursor);
+      var snap=await q.orderBy("archivedAt","desc").limit(PAGE_SIZE).get();
+      var have={},added=0;
+      S.listed.forEach(function(c){have[c.id]=true});
+      snap.docs.forEach(function(d){
+        var raw=d.data();
+        if(typeof raw.archivedAt==="number"&&(S.listCursor===null||raw.archivedAt<S.listCursor))S.listCursor=raw.archivedAt;
+        if(have[d.id])return;
+        var c=Object.assign({id:d.id},raw);
+        S.listRaw[d.id]=raw;S.listed.push(c);S.archCache[d.id]=c;added++;
+      });
+      if(snap.docs.length<PAGE_SIZE||!added)S.listDone=true;
+      if(!S.listed.length)S.listMsg="The archive is empty.";
+    }catch(e){S.listMsg="Couldn't read the archive: "+(e&&e.message||"unknown error")}
+    S.listBusy=false;render();
+  }
+  function archiveBlock(){
+    var box=el("div","archlist");
+    var shown=S.listed;
+    if(S.listed.length){
+      box.appendChild(el("p","archnote","Archived ("+shown.length+" shown): finished, with nothing left to do. Read-only."));
+      var ul=el("ul");shown.forEach(function(c){ul.appendChild(itemNode(c,true))});box.appendChild(ul);
+    }
+    if(S.listMsg)box.appendChild(el("p","archnote",S.listMsg));
+    if(!S.listDone){
+      var b=el("button","act ghost",S.listBusy?"Loading…":(S.listOn?"Show more":"Show archived"));
+      b.type="button";b.disabled=S.listBusy;b.addEventListener("click",showArchived);box.appendChild(b);
+    }
+    return box;
+  }
+  // An archived card opened: what the card said, read-only, then Restore to the queue.
+  function archBody(it){
+    var b=el("div","archbody");
+    function said(label,v){if(!v)return;var d=el("div","said");d.appendChild(el("b",null,label+": "));linkify(d,String(v));b.appendChild(d)}
+    if(typeof it.context==="string"&&it.context.trim())said("What this was",it.context);
+    if(Array.isArray(it.howTo)&&it.howTo.length){
+      b.appendChild(el("div","lbl","Steps"));
+      var ol=el("ol","howto");it.howTo.forEach(function(h){ol.appendChild(linkify(el("li"),String(h)))});b.appendChild(ol);
+    }
+    said("Status",it.status);said("Recommendation",it.recommendation);said("Notes",it.notes);
+    var pls=patchesOf(it);
+    if(pls.length){var pn=el("div","pnotes");pn.appendChild(el("div","lbl","Patch notes"));pls.forEach(function(p){pn.appendChild(patchNode(p))});b.appendChild(pn)}
+    if(Array.isArray(it.links)&&it.links.length){
+      var lks=el("div","links");
+      it.links.forEach(function(l){var u=typeof l==="string"?l:(l&&l.url);if(!/^https?:\/\//.test(u||""))return;var a=el("a",null,(l&&l.label)||u);a.href=u;a.target="_blank";a.rel="noopener noreferrer";lks.appendChild(a)});
+      if(lks.childNodes.length)b.appendChild(lks);
+    }
+    if(S.canWrite&&S.db){
+      var r=el("button","act","Restore to the queue");r.type="button";
+      r.addEventListener("click",function(){restoreCard(it)});b.appendChild(r);
+    }
+    return b;
+  }
+  // Restore: write items/<id> in the Queue, read it back, and only when it reads back the same delete archive/<id>.
+  // It goes to the Queue, not Done, because a finished card put back as done would be archived again the next time the board is opened.
+  async function restoreCard(it){
+    var raw=S.listRaw[it.id];if(!raw||!S.canWrite||!S.db)return;
+    var data=Object.assign({},raw);delete data.archivedAt;
+    data.section="later";data.prevSection="done";data.updated=today();
+    if(!(await write(S.db.doc("items/"+it.id),data,false)))return;
+    var back;
+    try{var d=await S.db.doc("items/"+it.id).get();back=d&&d.exists?d.data():null}catch(e){back=null}
+    if(!sameCard(data,back)){notice("Restored "+it.id+" did not read back the same, so the archive copy was kept.");return}
+    if(!(await removeDoc(S.db.doc("archive/"+it.id))))return;
+    S.listed=S.listed.filter(function(c){return c.id!==it.id});delete S.listRaw[it.id];delete S.archCache[it.id];
+    if(S.openArch===it.id)S.openArch=null;
+    logLine("Restored "+it.id+" from the archive to the queue");
+    notice("Restored "+it.id+" to the Queue.");
+    render();
+  }
+
+  $("addBtn").addEventListener("click",async function(){
+    var t=$("addTitle").value.trim();if(!t)return;
+    var id=nextId(),sec="later";
+    var doc={id:id,title:t,addedBy:"sam",priority:$("addPriority").value||"medium",section:sec,order:900,created:today(),createdAt:Date.now(),updated:today()};
+    var theme=$("addTheme").value;if(theme)doc.theme=theme;
+    var desc=$("addDesc").value.trim();if(desc)doc.summary=desc;
+    var ok=await write(S.db.doc("items/"+id),doc,false);
+    if(ok){bumpHighest(idNum(id));$("addTitle").value="";$("addDesc").value="";$("addPriority").value="medium";$("addTheme").value="";logLine("Added "+id+" to "+labelOf(sec)+": "+t);$("addDone").textContent="Added "+id+" to the queue. The next board session maps it."}
+  });
+
+  async function start(){
+    var db=null;
+    try{ db=window.claude&&window.claude.use?await window.claude.use("db"):null }catch(e){db=null}
+    if(!db){ $("title").textContent="To-do"; notice("Open this page in claude.ai to see and update the list."); return; }
+    S.db=db;
+    try{ var u=await window.claude.use("user"); if(u&&u.can){var c=await u.can("data.write"); if(c===false)S.canWrite=false} }catch(e){}
+    db.doc("meta/project").onSnapshot(function(s){S.meta=s.exists?s.data():null;if(isFresh(s))S.metaFresh=true;if(!s.exists&&!S.items.length)notice("This list is empty. Ask Claude to set it up.");else notice("");render();maybeStartArchive();scheduleQueue()},function(){notice("Lost connection to the list. Reload the page.")});
+    db.collection("items").onSnapshot(function(q){S.items=q.docs.map(function(d){return Object.assign({id:d.id},d.data())});S.itemsLoaded=true;if(isFresh(q))S.itemsFresh=true;if(S.arch.running)scheduleRender(1500);else render();maybeStartArchive();scheduleQueue()},function(){notice("Lost connection to the list. Reload the page.")});
+    db.doc("meta/queue").onSnapshot(function(s){S.q.sig=s.exists&&s.data()?String(s.data().sig||""):"";S.q.loaded=true;scheduleQueue()},function(){});
+    db.collection("log").orderBy("ts","desc").limit(40).onSnapshot(function(q){S.log=q.docs.map(function(d){return d.data()});render()},function(){});
+  }
+  setInterval(function(){if(S.db)render()},60000);
+  start();
+})();
+</script>
+</body>
+</html>
+
+
