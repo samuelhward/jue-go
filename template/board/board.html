@@ -1387,23 +1387,29 @@ function packAll(cards, opts) {
       line.push(m);
     };
     for (j = 0; j < members.length; j += 1) place(members[j], {});
+    // A large card rides alone but does not close the bundle being filled: the small cards on
+    // either side of it still share one. Each cut keeps the line position of its first card,
+    // and the cuts are put back in that order.
     var current = [];
-    var cuts = [];
+    var currentAt = 0;
+    var cutsAt = [];
     for (j = 0; j < line.length; j += 1) {
       var m2 = line[j];
       if (String(m2.card.size || '').toLowerCase() === 'l') {
-        if (current.length) cuts.push(current);
-        cuts.push([m2]);
-        current = [];
+        cutsAt.push({ at: j, members: [m2] });
       } else {
         if (current.length >= PQ_CAP) {
-          cuts.push(current);
+          cutsAt.push({ at: currentAt, members: current });
           current = [];
         }
+        if (!current.length) currentAt = j;
         current.push(m2);
       }
     }
-    if (current.length) cuts.push(current);
+    if (current.length) cutsAt.push({ at: currentAt, members: current });
+    cutsAt.sort(function (x, y) { return x.at - y.at; });
+    var cuts = [];
+    for (j = 0; j < cutsAt.length; j += 1) cuts.push(cutsAt[j].members);
     for (j = 0; j < cuts.length; j += 1) bundles.push({ key: key, within: j, members: cuts[j] });
   }
 

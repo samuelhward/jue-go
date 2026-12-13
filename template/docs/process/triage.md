@@ -8,7 +8,7 @@ How open cards become bundles, and bundles become sessions. From signal_16 (boar
 1. **Add.** The owner adds a card on the board with a theme and a priority (High, Medium, Low).
 2. **Map, once per card.** A card is mapped when `area` is on the area list and `sim` is a boolean
    (`sim: true` = it changes the simulation core; sim and non-sim cards never share a bundle; a
-   project with no such split writes `false`). `size` is `s`, `m` or `l`; an `l` card goes alone.
+   project with no such split writes `false`). `size` is `s`, `m` or `l`; an `l` card goes alone, without closing the bundle being filled.
 3. **Pack.** The page packs mapped cards into bundles of up to 5, one area each, and saves the
    flattened queue to `meta/queue`. It is the only copy of the order.
 4. **Start.** The board session reads `meta/queue`, starts the bundles marked `next` (at most

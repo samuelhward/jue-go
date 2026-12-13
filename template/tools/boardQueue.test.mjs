@@ -54,9 +54,20 @@ describe('grouping', () => {
     expect(idsOf(pack(cards))).toEqual([['T1', 'T2', 'T3', 'T4', 'T5'], ['T6', 'T7']]);
   });
 
-  it('puts a large card in a bundle on its own', () => {
+  it('puts a large card in a bundle on its own, without closing the bundle being filled', () => {
     const cards = [card('T1'), card('T2', { size: 'l' }), card('T3'), card('T4')];
-    expect(idsOf(pack(cards, 8))).toEqual([['T1'], ['T2'], ['T3', 'T4']]);
+    expect(idsOf(pack(cards, 8))).toEqual([['T1', 'T3', 'T4'], ['T2']]);
+  });
+
+  it('keeps two small cards together across a run of large ones', () => {
+    const cards = [
+      card('T1', { priority: 'high', size: 'l' }),
+      card('T2', { priority: 'high' }),
+      card('T3', { size: 'l' }),
+      card('T4', { size: 'l' }),
+      card('T5'),
+    ];
+    expect(idsOf(pack(cards, 8))).toEqual([['T1'], ['T2', 'T5'], ['T3'], ['T4']]);
   });
 });
 
