@@ -56,7 +56,7 @@ Sessions forget. State lives in these, never in chat:
 | `.kit-version` | The jue-go kit version this started from. `bash tools/kit-update.sh` shows what changed since. |
 | `docs/STATE.md` | Where things are now. Printed at session start (`.claude/settings.json`). Max 2 KB. |
 | Decision log (issue #{{N}}) | One dated comment per decision: who, what, which issue or PR. |
-| Board ({{BOARD_URL}}) | Every task and every question for {{OWNER}}. |
+| Board ({{BOARD_URL}}) | Every task and every question for {{OWNER}}. Page: `board/board.html`; rules: `docs/process/triage.md`. |
 | Each issue's first comment | "**Current state**": done, left, exact next action. |
 
 - If a decision is not in the decision log, it was not made.

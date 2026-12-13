@@ -14,7 +14,7 @@ bash tools/new-project.sh ../my-game --game --go-to-market   # add-ons are optio
 
 Then in the new folder: fill the `{{...}}` placeholders it lists, `npm install`, check that
 `bash tools/gate.sh` prints `GATE PASS`, and push it to the project's own repo. Set up the board
-(project-todo skill) and a "Decision log" issue, and put both in `docs/STATE.md`.
+(project-todo skill; publish `template/board/board.html` as the board page) and a "Decision log" issue, and put both in `docs/STATE.md`.
 
 ## What's here
 
