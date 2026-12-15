@@ -38,7 +38,8 @@ How open cards become bundles, and bundles become sessions. From signal_16 (boar
   Claude's, oldest, id. A card follows a same-cluster card it waits on.
 - **Queue order:** top priority, then how many High and Medium cards, then oldest. Nothing ages:
   Low waits while better work exists.
-- **Start marks:** a bundle whose area has a live session is `busy`; the first N others are `next`.
+- **Start marks:** a bundle whose area has a live session (a claim not queued for merge, `statusAt`
+  under 8 hours old), or already has a `next` bundle, is `busy` and says why; the first N others are `next`.
 - `node tools/boardQueue.mjs <saved board> --meta <saved meta/project> --check <saved meta/queue>`
   runs the page's own block over a saved board to check a stale queue. Never pack by hand.
 

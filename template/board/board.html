@@ -1085,6 +1085,8 @@ var PQ_DEFAULT_AREAS = ['ui', 'gameplay', 'content', 'tooling', 'release'];
 var PQ_LEVELS = ['high', 'medium', 'low'];
 var PQ_LIVE_DAYS = 7;
 var PQ_CAP = 5;
+// A claim holds its area only while its card's status changed in the last this many hours.
+var PQ_LEAD_FRESH_HOURS = 8;
 var PQ_NOT_PACKABLE_KINDS = ['playtest', 'human', 'human-only', 'merge', 'continuation'];
 var PQ_LANES = ['needs-you', 'withclaude', 'doing', 'later', 'hold', 'done'];
 
@@ -1195,6 +1197,17 @@ function pqNeverBundled(card) {
 function packPackable(card) {
   return pqLane(card) === 'later' && !card.claimedBy && !card.blockedBySam && !pqNeverBundled(card);
 }
+/**
+ * A live lead: a claimed card that is not waiting for the merge session (a lead queues its PR and ends) and whose statusAt is
+ * within PQ_LEAD_FRESH_HOURS of now. A session that ended without clearing its claim stops holding its area once that time
+ * passes, so one dead lead cannot hold back every bundle of its area.
+ */
+function pqLiveLead(card, now) {
+  if (card.mergeQueue) return false;
+  if (!(card.claimedBy || (pqLane(card) === 'doing' && pqSession(card)))) return false;
+  var at = typeof card.statusAt === 'number' ? card.statusAt : 0;
+  return at > 0 && now - at <= PQ_LEAD_FRESH_HOURS * 3600000;
+}
 function pqDoneTime(card) {
   if (typeof card.doneAt === 'number' && card.doneAt > 0) return card.doneAt;
   var t = typeof card.doneDate === 'string' ? Date.parse(card.doneDate) : NaN;
@@ -1261,7 +1274,7 @@ function packAll(cards, opts) {
     else if (c.blockedBySam) phases.needs.push(c.id);
     else if (!packPackable(c)) phases.waiting.push(c.id);
     else contenders.push(c);
-    if (c.claimedBy || (lane === 'doing' && pqSession(c))) {
+    if (pqLiveLead(c, now)) {
       var la = pqAreaOf(c, setup);
       if (la) leadAreas[la] = true;
     }
@@ -1501,6 +1514,8 @@ function packAll(cards, opts) {
       start: start,
       unlocks: unlocks
     });
+    // Why a bundle waits: a live lead in its area, or an earlier bundle of its area starts first.
+    if (start === 'busy') out[out.length - 1].why = leadAreas[sb.area] ? 'lead' : 'area';
   }
   var sortIds = function (list) {
     list.sort(function (a, b) {
@@ -1568,7 +1583,8 @@ function packSig(queue) {
     building:"A session is working on these.",
     merging:"Built and green. They go in with the next merge session."
   };
-  var START_TEXT={next:"Starts next",busy:"Skipped: area lead busy",queued:"Queued"};
+  var START_TEXT={next:"Starts next",busy:"Waits for its area",queued:"Queued"};
+  var WHY_TEXT={lead:"Waits: a lead is working in this area",area:"Waits: an earlier bundle of this area starts first"};
   function levelClass(it){var v=level(it);return v==="high"?"hi":v==="low"?"lo":""}
   function cardRow(it,tag){
     if(S.open===it.id){var ul=el("ul");ul.appendChild(itemNode(it));return ul}
@@ -1604,7 +1620,7 @@ function packSig(queue) {
     if(b.top==="high")l1.appendChild(el("span","badge pri","High"));
     l1.appendChild(el("span","cnt",b.ids.length+(b.ids.length===1?" card":" cards")));h.appendChild(l1);
     var strip=el("span","strip");b.ids.forEach(function(id){var c=byId(id);strip.appendChild(el("i",c?levelClass(c):""))});h.appendChild(strip);
-    var l3=el("span","l3");l3.appendChild(el("span","st"+(b.start==="next"?" go":""),START_TEXT[b.start]||b.start));l3.appendChild(el("span",null,b.key));
+    var l3=el("span","l3");l3.appendChild(el("span","st"+(b.start==="next"?" go":""),(b.start==="busy"&&WHY_TEXT[b.why])||START_TEXT[b.start]||b.start));l3.appendChild(el("span",null,b.key));
     if(b.unlocks>0)l3.appendChild(el("span","unl","unlocks "+b.unlocks));h.appendChild(l3);
     h.addEventListener("click",function(){S.ov.bundle=open?null:b.ids[0];render()});
     box.appendChild(h);

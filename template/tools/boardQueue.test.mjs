@@ -143,7 +143,7 @@ describe('dependencies', () => {
 
 describe('starting', () => {
   const cards = [
-    card('T1', { section: 'doing', claimedBy: 'session_x' }),
+    card('T1', { section: 'doing', claimedBy: 'session_x', statusAt: NOW - 3_600_000 }),
     card('T2', { created: '2026-12-01' }),
     card('T3', { sim: true, created: '2026-12-02' }),
     card('T4', { area: 'api', created: '2026-12-03' }),
@@ -169,6 +169,17 @@ describe('starting', () => {
       ['app', 5, 'next'],
       ['app', 1, 'busy'],
     ]);
+  });
+
+  it('a claim no longer holds its area once its card has had no status for 8 hours, or when it waits for the merge session', () => {
+    const others = cards.slice(1);
+    const stale = pack([card('T1', { section: 'doing', claimedBy: 'session_x', statusAt: NOW - 9 * 3_600_000 }), ...others], 8);
+    const noStatus = pack([card('T1', { section: 'doing', claimedBy: 'session_x' }), ...others], 8);
+    const merging = pack([card('T1', { section: 'doing', claimedBy: 'session_x', statusAt: NOW - 60_000, mergeQueue: '2026-12-15T10:00:00Z' }), ...others], 8);
+    const fresh = pack([card('T1', { section: 'doing', claimedBy: 'session_x', statusAt: NOW - 7 * 3_600_000 }), ...others], 8);
+    const app = (q) => q.bundles.find((b) => b.key === 'app');
+    expect([stale, noStatus, merging, fresh].map((q) => app(q).start)).toEqual(['next', 'next', 'next', 'busy']);
+    expect(app(fresh).why).toBe('lead');
   });
 
   it('n of 0 starts nothing', () => {
@@ -211,12 +222,13 @@ describe('the phases', () => {
   });
   it('lists the bundles in queue order with starts and unlocks', () => {
     expect(queue.bundles.map((b) => [b.place, b.key, b.start, b.top, b.unlocks, b.ids.join(',')])).toEqual([
-      // rules has a card in the merge queue and app one being built, so those bundles are skipped; T17 is High because T16 waits on it.
+      // app has a card being built, so its bundle is skipped; rules' card is in the merge queue, whose lead has ended, so rules is free.
+      // T17 is High because T16 waits on it.
       [1, 'infra', 'next', 'high', 1, 'T17'],
-      [2, 'rules-sim', 'busy', 'high', 0, 'T19'],
+      [2, 'rules-sim', 'next', 'high', 0, 'T19'],
       [3, 'app', 'busy', 'high', 0, 'T10'],
       [4, 'docs', 'next', 'high', 0, 'T15'],
-      [5, 'api', 'next', 'medium', 0, 'T13,T12,T11'],
+      [5, 'api', 'queued', 'medium', 0, 'T13,T12,T11'],
       [6, 'data', 'queued', 'medium', 0, 'T14'],
     ]);
   });
@@ -289,17 +301,17 @@ describe('the command line', () => {
     expect(result.status).toBe(0);
     expect(result.stdout.trim().split('\n')).toEqual([
       '1 infra next T17',
-      '2 rules-sim busy T19',
+      '2 rules-sim next T19',
       '3 app busy T10',
       '4 docs next T15',
-      '5 api next T13,T12,T11',
+      '5 api queued T13,T12,T11',
       '6 data queued T14',
       'COUNTS needs=3 unmapped=1 queued=8 waiting=2 building=1 merging=1 live=1 hold=1 n=3',
     ]);
   });
 
   it('--n changes how many start', () => {
-    expect(run(dir, '--now', String(NOW), '--n', '1').stdout).toContain('1 infra next T17\n2 rules-sim busy T19\n3 app busy T10\n4 docs queued T15');
+    expect(run(dir, '--now', String(NOW), '--n', '1').stdout).toContain('1 infra next T17\n2 rules-sim queued T19\n3 app busy T10\n4 docs queued T15');
   });
 
   it('--check exits 0 when the saved queue is equal, taking n and the time from it', () => {

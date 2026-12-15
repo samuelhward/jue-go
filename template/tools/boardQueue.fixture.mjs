@@ -14,7 +14,7 @@ export const FIXTURE = [
   card('T2', { section: 'doing', response: { verb: 'accept', at: NOW - 1000, text: '' } }),
   card('T3', { blockedBySam: true }),
   // Moving: one being built (a lead holds the app area), one in the merge queue.
-  card('T4', { section: 'doing', claimedBy: 'session_abc', area: 'app' }),
+  card('T4', { section: 'doing', claimedBy: 'session_abc', area: 'app', statusAt: NOW - 3_600_000 }),
   card('T5', { section: 'doing', claimedBy: 'session_def', mergeQueue: true, area: 'rules', sim: true }),
   // Shipped within the week, and one shipped too long ago.
   card('T6', { section: 'done', doneAt: NOW - 2 * DAY }),
