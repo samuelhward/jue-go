@@ -8,8 +8,8 @@ Record the current level in `docs/STATE.md`.
 | Level | Setup | Move up when |
 |---|---|---|
 | **0. Solo** | One session per task. Issue, branch, PR, gate. | Tasks queue up behind each other. |
-| **1. Board** | Add the board and the decision log. The owner answers cards on their phone. | More than ~3 sessions a day, or questions get lost. |
-| **2. Parallel** | "Check the board" session: groups open cards by code area and starts one session per area. | Areas collide less than they wait. |
+| **1. Board** | Publish `board/board.html` and add the decision log. The owner answers cards on their phone. | More than ~3 sessions a day, or questions get lost. |
+| **2. Parallel** | "Check the board" session: starts the `next` bundles of the queue, one session per area (`docs/process/triage.md`). | Areas collide less than they wait. |
 | **3. Lead and chunks** | Lead session on a top model designs and reviews; cheaper subagents write the code. | Lead cost is clearly the limit, and step 2 is smooth. |
 
 signal_16 ran at level 3. Its audits found the lead mostly waiting (392 of 531 minutes) with
