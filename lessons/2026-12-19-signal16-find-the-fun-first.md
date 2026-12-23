@@ -3,7 +3,7 @@ title: Find the fun in a throwaway sketch before building the real thing
 project: signal_16
 date: 2026-12-19
 tags: [design, concept, process]
-core: false
+core: true
 ---
 
 # Find the fun in a throwaway sketch before building the real thing
