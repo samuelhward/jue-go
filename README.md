@@ -7,14 +7,18 @@ project feeds its lessons back. Distilled from four months of signal_16.
 
 ## Start a project
 
+Follow **`LAUNCH.md`**: a concept round in its own Claude project (`addons/concept/`), then the
+launch, which in short is:
+
 ```
 git clone https://github.com/samuelhward/jue-go && cd jue-go
 bash tools/new-project.sh ../my-game --game --go-to-market   # add-ons are optional
 ```
 
-Then in the new folder: fill the `{{...}}` placeholders it lists, `npm install`, check that
-`bash tools/gate.sh` prints `GATE PASS`, and push it to the project's own repo. Set up the board
-(project-todo skill) and a "Decision log" issue, and put both in `docs/STATE.md`.
+Then in the new folder: copy in the concept brief, fill the `{{...}}` placeholders it lists,
+`npm install`, check that `bash tools/gate.sh` prints `GATE PASS`, and push it to the project's
+own repo. Set up the board (project-todo skill) and a "Decision log" issue, and put both in
+`docs/STATE.md`.
 
 ## What's here
 
@@ -22,6 +26,7 @@ Then in the new folder: fill the `{{...}}` placeholders it lists, `npm install`,
 |---|---|---|
 | `template/` | What every new project starts with: CLAUDE.md (100 lines, enforced rules only), STATE.md, process docs, gate, hooks, issue and PR templates | Owner's review |
 | `addons/game/` | Deterministic simulation core with its purity and determinism tests | Owner's review |
+| `addons/concept/` | The concept phase: steps, exit check, the brief template the launch reads | Owner's review |
 | `addons/go-to-market/` | Channel ladder, pricing defaults, launch checklist, notebook and store-listing templates | Channels and notes: any project |
 | `lessons/` | One file per lesson, from any project. Start with the `core: true` ones | Any project |
 | `projects/` | One file per project using the kit | Each project, its own file |
