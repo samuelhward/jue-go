@@ -16,7 +16,7 @@ sessions messaging each other.
 ## 0. Concept (own project, about a week)
 
 1. Create a Claude project named "Concept: <working title>" and attach `samuelhward/jue-go`.
-2. Say: **"Start a game concept: <one paragraph idea>"** (start-concept skill). Without the
+2. Say: **"Start a game concept: <one paragraph idea>"** (jue-go-start-concept skill). Without the
    skill, say: "Start a concept round for <idea>. Follow jue-go's `addons/concept/`. Don't build
    a second version until I've played the first."
 3. Play the sketches it publishes and give a verdict on each card.
