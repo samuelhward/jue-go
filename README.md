@@ -12,7 +12,7 @@ launch, which in short is:
 
 ```
 git clone https://github.com/samuelhward/jue-go && cd jue-go
-bash tools/new-project.sh ../my-game --game --go-to-market   # add-ons are optional
+bash tools/new-project.sh ../my-game --game --go-to-market --creative-language   # add-ons are optional
 ```
 
 Then in the new folder: copy in the concept brief, fill the `{{...}}` placeholders it lists,
@@ -27,6 +27,7 @@ own repo. Set up the board (project-todo skill) and a "Decision log" issue, and 
 | `template/` | What every new project starts with: CLAUDE.md (100 lines, enforced rules only), STATE.md, process docs, gate, hooks, issue and PR templates | Owner's review |
 | `addons/game/` | Deterministic simulation core with its purity and determinism tests | Owner's review |
 | `addons/concept/` | The concept phase: steps, exit check, the brief template the launch reads | Owner's review |
+| `addons/creative-language/` | One style for visuals, words, sound or menu flow: the method, a guide template and a check that stops drift | Owner's review |
 | `addons/go-to-market/` | Channel ladder, pricing defaults, launch checklist, notebook and store-listing templates | Channels and notes: any project |
 | `lessons/` | One file per lesson, from any project. Start with the `core: true` ones | Any project |
 | `projects/` | One file per project using the kit | Each project, its own file |
