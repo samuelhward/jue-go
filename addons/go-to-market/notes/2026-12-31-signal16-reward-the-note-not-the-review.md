@@ -21,23 +21,26 @@ return, such as an exclusive map. Two problems showed up before any code was wri
 - **The stores draw a hard line.** Checked on 2026-12-31, Google Play says not to offer rewards for
   ratings or reviews, and Steam says not to solicit reviews in exchange for rewards. Apple bars
   making people rate or review to reach content. A note sent inside the product is a different act.
-- **The first reward chosen was already everywhere.** It was in the public demo, and the owner also
-  wanted it in the main mode for everyone. Something can't be both exclusive and for everyone.
+- **The first reward chosen was already everywhere.** It was in the public demo, and was about to
+  join the main mode for everyone. The owner settled it by making the *place* exclusive, not the
+  thing: everyone can still play that map alone, but only players who sent a note meet it in the
+  main mode.
 
 ## Why it should work
 
 - A small playable thank-you costs nothing per player and reaches people who already like playing.
 - Paying for any note, good or bad, gives nobody a reason to flatter you.
-- Using something finished but unreleased takes nothing away from anyone.
+- An extra place for something that already exists takes nothing away from anyone, and players can
+  already see what they would be earning.
 
 ## Try it
 
 1. Put the form in the product, and give the reward the moment a note is received. Never judge the
    words first.
-2. Pick an extra that nobody has yet and nobody needs. List everywhere it already appears (demo,
-   main mode, multiplayer) before you lock it.
-3. Keep it to one switch: while the form is off, the extra is open to all. Compare notes per 100
-   players before and after.
+2. Pick an extra that nobody needs. List everywhere it already appears (demo, main mode,
+   multiplayer) and say exactly which of those the lock covers.
+3. Say what a note earns before it is sent, and show the reward in the game already under way.
+   Compare notes per 100 players before and after.
 
 ## Watch out
 
